@@ -1,0 +1,15 @@
+:root {
+  --rec-purple: #681b91;
+  --rec-purple-deep: #4c0070;
+  --rec-gold: #e9b949;
+  --rec-gold-bright: #fccb59;
+  --rec-lavender: #f3e8fa;
+  --rec-canvas: #f3f3f3;
+  --rec-surface: #ffffff;
+  --rec-text-primary: #252525;
+  --rec-text-muted: #6e6e6e;
+  --rec-border: #e5e5e5;
+  --rec-approved: #1e7e34;
+  --rec-pending: #b78103;
+  --rec-rejected: #d32f2f;
+}

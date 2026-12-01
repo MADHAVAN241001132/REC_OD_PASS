@@ -1,0 +1,543 @@
+import React, { useEffect, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Bell,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Menu,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { ROLE_NAVIGATION } from './navigationConfig';
+import { ROLE_HOME_ROUTES, ROLE_LABELS } from '@/lib/constants';
+import { cn } from '@/lib/utils';
+import { useQuery } from '@tanstack/react-query';
+import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
+import { PwaBanners } from '@/features/pwa/PwaHooksAndBanners';
+import { RECLogo } from '@/components/shared/RECLogo';
+import type { AppRole } from '@/types/domain';
+
+const DASHBOARD_ROOT_PATHS = new Set<string>([
+  ...Object.values(ROLE_HOME_ROUTES),
+  '/select-role',
+]);
+
+export function AppShell({
+  title,
+  breadcrumbs,
+  backTo,
+  hasUnsavedChanges = false,
+  children,
+}: {
+  title: string;
+  breadcrumbs?: Array<{ label: string; to?: string }>;
+  backTo?: string;
+  hasUnsavedChanges?: boolean;
+  children: React.ReactNode;
+}) {
+  const { user, switchRole, signOut } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [collapsed, setCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [location.pathname]);
+
+  // Lock background scroll & support Escape key while mobile drawer is open
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [drawerOpen]);
+
+  const { data: unreadCount = 0 } = useQuery({
+    queryKey: ['unread-notifications-count', user?.id],
+    enabled: Boolean(user?.id && isSupabaseConfigured),
+    queryFn: async () => {
+      const { count } = await supabase
+        .from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', user!.id)
+        .eq('is_read', false);
+      return count ?? 0;
+    },
+    staleTime: 30_000,
+  });
+
+  if (!user) return null;
+
+  const homeRoute = ROLE_HOME_ROUTES[user.role] ?? '/';
+  const navItems = ROLE_NAVIGATION[user.role] ?? [];
+  const mobilePrimary = navItems.filter((n) => n.mobilePrimary).slice(0, 4);
+  const hasMultipleRoles = user.roles.length > 1;
+  const isDashboardRoot = DASHBOARD_ROOT_PATHS.has(location.pathname);
+
+  const handleRoleSwitch = (nextRole: AppRole) => {
+    if (nextRole === user.role) return;
+    switchRole(nextRole);
+    setDrawerOpen(false);
+    navigate(ROLE_HOME_ROUTES[nextRole], { replace: true });
+  };
+
+  const handleBack = () => {
+    if (hasUnsavedChanges) {
+      const confirmed = window.confirm(
+        'You have unsaved changes. Are you sure you want to leave this page?',
+      );
+      if (!confirmed) return;
+    }
+
+    if (backTo) {
+      navigate(backTo);
+      return;
+    }
+
+    const parentCrumb =
+      breadcrumbs && breadcrumbs.length >= 2 ? breadcrumbs[breadcrumbs.length - 2]?.to : undefined;
+
+    if (typeof window !== 'undefined' && window.history.length > 1 && window.history.state?.idx > 0) {
+      navigate(-1);
+    } else if (parentCrumb) {
+      navigate(parentCrumb);
+    } else {
+      navigate(homeRoute);
+    }
+  };
+
+  const handleLogout = async () => {
+    setDrawerOpen(false);
+    await signOut();
+    navigate('/login', { replace: true });
+  };
+
+  return (
+    <div className="min-h-screen flex bg-canvas-base text-text-primary">
+      {/* Desktop Collapsible Sidebar (hidden on < lg) */}
+      <aside
+        aria-label="Primary sidebar navigation"
+        className={cn(
+          'hidden lg:flex flex-col shrink-0 border-r border-border-subtle bg-surface-white transition-all duration-200 sticky top-0 h-screen',
+          collapsed ? 'w-[76px]' : 'w-[268px]',
+        )}
+      >
+        <div className="h-16 px-4 flex items-center justify-between border-b border-border-subtle">
+          {!collapsed && (
+            <Link
+              to={homeRoute}
+              aria-label={`Go to ${ROLE_LABELS[user.role]} Dashboard`}
+              className="flex items-center gap-2.5 min-w-0 group"
+            >
+              <RECLogo variant="sidebar" />
+              <div className="min-w-0">
+                <span className="block text-xs font-extrabold text-primary leading-tight group-hover:underline">
+                  REC PassProof
+                </span>
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                  {ROLE_LABELS[user.role]}
+                </span>
+              </div>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="h-9 w-9 rounded-lg flex items-center justify-center text-text-muted hover:bg-rec-lavender hover:text-primary-container shrink-0"
+          >
+            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  cn(
+                    'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors min-h-[44px]',
+                    isActive
+                      ? 'bg-primary-container text-white shadow-sm'
+                      : 'text-on-surface-variant hover:bg-rec-lavender hover:text-primary-container',
+                    collapsed && 'justify-center px-0',
+                  )
+                }
+                title={collapsed ? item.label : undefined}
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {!collapsed && <span>{item.label}</span>}
+              </NavLink>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-border-subtle space-y-1.5">
+          {hasMultipleRoles && !collapsed && (
+            <Link
+              to="/select-role"
+              className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-bold text-[#681B91] bg-[#F3E8FA] hover:bg-[#EBD6F7] min-h-[40px]"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+              <span>All Roles ({user.roles.length})</span>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className={cn(
+              'w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-status-rejected hover:bg-[#FFEBEE] min-h-[44px]',
+              collapsed && 'justify-center px-0',
+            )}
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Logout</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Column */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Shared Responsive Top App Bar */}
+        <header className="sticky top-0 z-30 pt-safe bg-surface-white/95 backdrop-blur border-b border-border-subtle shadow-[0_1px_8px_rgba(104,27,145,0.06)]">
+          <div className="h-16 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2">
+            {/* Left Side: Mobile Hamburger + Clickable REC Logo + Desktop Title/Back */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open navigation drawer"
+                aria-expanded={drawerOpen}
+                aria-controls="mobile-left-drawer"
+                className="lg:hidden flex h-11 w-11 items-center justify-center rounded-lg hover:bg-rec-lavender text-primary-container shrink-0"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+
+              <Link
+                to={homeRoute}
+                aria-label={`Go to ${ROLE_LABELS[user.role]} Dashboard`}
+                className="lg:hidden shrink-0 flex items-center"
+              >
+                <RECLogo variant="mobile" />
+              </Link>
+
+              {/* Desktop Inline Back + Complete Title + Breadcrumbs */}
+              <div className="hidden lg:flex items-center gap-3 min-w-0">
+                {!isDashboardRoot && (
+                  <button
+                    type="button"
+                    onClick={handleBack}
+                    aria-label="Go back"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-container-low px-3 py-1.5 text-xs font-bold text-primary-container hover:bg-rec-lavender min-h-[38px] shrink-0"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>Back</span>
+                  </button>
+                )}
+                <div className="min-w-0">
+                  <h1 className="text-lg font-bold text-text-primary leading-snug break-words">
+                    {title}
+                  </h1>
+                  {breadcrumbs && breadcrumbs.length > 0 && (
+                    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs text-text-muted">
+                      {breadcrumbs.map((b, idx) => (
+                        <span key={idx} className="inline-flex items-center gap-1">
+                          {idx > 0 && <span>/</span>}
+                          {b.to ? (
+                            <Link to={b.to} className="hover:text-primary-container font-medium">
+                              {b.label}
+                            </Link>
+                          ) : (
+                            <span className="text-primary-container font-semibold">{b.label}</span>
+                          )}
+                        </span>
+                      ))}
+                    </nav>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Right Side: Offline status + Role Switcher (desktop/tablet) + Notifications + Profile */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {!isOnline && (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#FFF8E1] border border-[#FFE082] px-2.5 py-1 text-[11px] font-bold text-[#B78103]"
+                >
+                  <WifiOff className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Offline</span>
+                </span>
+              )}
+
+              {hasMultipleRoles && (
+                <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-[#E7B4FF] bg-[#F3E8FA] px-2.5 py-1">
+                  <ArrowLeftRight className="h-3.5 w-3.5 text-[#681B91]" />
+                  <label htmlFor="desktop-role-switcher" className="sr-only">
+                    Switch Active Role
+                  </label>
+                  <select
+                    id="desktop-role-switcher"
+                    aria-label="Switch Active Role"
+                    value={user.role}
+                    onChange={(e) => handleRoleSwitch(e.target.value as AppRole)}
+                    className="bg-transparent text-xs font-bold text-[#681B91] focus:outline-none cursor-pointer pr-1"
+                  >
+                    {user.roles.map((r) => (
+                      <option key={r.role} value={r.role}>
+                        {ROLE_LABELS[r.role]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <Link
+                to={user.role === 'faculty' ? '/faculty/notifications' : '/notifications'}
+                aria-label="Notifications"
+                className="relative flex h-11 w-11 items-center justify-center rounded-full hover:bg-rec-lavender text-text-primary"
+              >
+                <Bell className="h-5 w-5" />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-status-rejected px-1 text-[10px] font-bold text-white">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+              </Link>
+
+              <Link
+                to="/profile"
+                aria-label="Profile"
+                className="flex items-center gap-2 rounded-full border border-border-subtle bg-surface-container-low px-2 py-1 hover:bg-rec-lavender min-h-[44px]"
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-container text-xs font-bold text-white">
+                  {user.full_name.slice(0, 2).toUpperCase()}
+                </span>
+                <span className="hidden md:inline text-xs font-semibold text-text-primary max-w-[140px] truncate">
+                  {user.full_name}
+                </span>
+              </Link>
+            </div>
+          </div>
+
+          {/* Dedicated Responsive Mobile/Tablet Title & Back Row (NEVER truncated!) */}
+          <div className="lg:hidden border-t border-surface-container px-4 py-2.5 bg-surface-white flex items-start gap-2.5">
+            {!isDashboardRoot && (
+              <button
+                type="button"
+                onClick={handleBack}
+                aria-label="Go back"
+                className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 py-1.5 text-xs font-bold text-primary-container hover:bg-rec-lavender min-h-[36px] shrink-0 mt-0.5"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Back</span>
+              </button>
+            )}
+            <div className="min-w-0 flex-1">
+              <h1 className="text-base sm:text-lg font-extrabold text-text-primary leading-snug break-words">
+                {title}
+              </h1>
+              <p className="text-[11px] font-medium text-text-muted">
+                {ROLE_LABELS[user.role]}
+              </p>
+            </div>
+          </div>
+        </header>
+
+        <PwaBanners isOnline={isOnline} />
+
+        {/* Page Main Content */}
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-8">
+          {children}
+        </main>
+      </div>
+
+      {/* Mobile Primary Bottom Navigation (4 daily destinations, no redundant More sheet) */}
+      <nav
+        aria-label="Mobile bottom navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 pb-safe bg-surface-white/95 backdrop-blur border-t border-border-subtle shadow-[0_-2px_12px_rgba(0,0,0,0.06)]"
+      >
+        <div
+          className="grid h-16"
+          style={{ gridTemplateColumns: `repeat(${Math.max(1, mobilePrimary.length)}, minmax(0, 1fr))` }}
+        >
+          {mobilePrimary.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  cn(
+                    'flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold px-1 min-h-[44px]',
+                    isActive ? 'text-primary-container' : 'text-text-muted',
+                  )
+                }
+              >
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                <span className="truncate max-w-full">{item.label.split(' ').slice(-1)[0]}</span>
+              </NavLink>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Left-Side Mobile Navigation Drawer + Backdrop */}
+      <div
+        className={cn(
+          'lg:hidden fixed inset-0 z-50 transition-opacity duration-300',
+          drawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
+        )}
+        aria-hidden={!drawerOpen}
+      >
+        {/* Dark Overlay Backdrop */}
+        <div
+          onClick={() => setDrawerOpen(false)}
+          className="absolute inset-0 bg-[#252525]/60 backdrop-blur-sm"
+        />
+
+        {/* Sliding Left Drawer */}
+        <aside
+          id="mobile-left-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation drawer"
+          className={cn(
+            'relative h-full w-[290px] max-w-[85vw] bg-surface-white shadow-2xl flex flex-col pt-safe pb-safe transition-transform duration-300 ease-out',
+            drawerOpen ? 'translate-x-0' : '-translate-x-full',
+          )}
+        >
+          {/* Drawer Header: Clickable REC Logo + PassProof Branding + Close */}
+          <div className="px-4 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
+            <Link
+              to={homeRoute}
+              onClick={() => setDrawerOpen(false)}
+              aria-label={`Go to ${ROLE_LABELS[user.role]} Dashboard`}
+              className="flex items-center gap-2.5 min-w-0"
+            >
+              <RECLogo variant="sidebar" />
+              <div className="min-w-0">
+                <span className="block text-sm font-extrabold text-primary leading-tight">
+                  REC PassProof
+                </span>
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                  Institutional Portal
+                </span>
+              </div>
+            </Link>
+            <button
+              type="button"
+              aria-label="Close navigation drawer"
+              onClick={() => setDrawerOpen(false)}
+              className="h-11 w-11 rounded-full flex items-center justify-center bg-surface-container-low text-text-primary hover:bg-rec-lavender shrink-0"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* User Identity & Multi-Role Switcher */}
+          <div className="px-4 py-3 border-b border-surface-container bg-surface-container-low/60 space-y-2.5">
+            <div>
+              <p className="text-sm font-bold text-text-primary leading-snug">{user.full_name}</p>
+              <span className="inline-block mt-1 rounded-full bg-[#F3E8FA] border border-[#E7B4FF] px-2.5 py-0.5 text-[11px] font-bold text-[#681B91]">
+                {ROLE_LABELS[user.role]}
+              </span>
+            </div>
+
+            {hasMultipleRoles && (
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-text-muted">
+                  Switch Role
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {user.roles.map((r) => (
+                    <button
+                      key={r.role}
+                      type="button"
+                      onClick={() => handleRoleSwitch(r.role)}
+                      className={cn(
+                        'rounded-lg px-2.5 py-1.5 text-xs font-bold min-h-[36px]',
+                        r.role === user.role
+                          ? 'bg-[#681B91] text-white'
+                          : 'bg-white text-[#681B91] border border-[#E7B4FF]',
+                      )}
+                    >
+                      {ROLE_LABELS[r.role]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Independent Scrollable Role Navigation Items */}
+          <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setDrawerOpen(false)}
+                  className={({ isActive }) =>
+                    cn(
+                      'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors min-h-[44px]',
+                      isActive
+                        ? 'bg-primary-container text-white shadow-sm'
+                        : 'text-text-primary hover:bg-rec-lavender hover:text-primary-container',
+                    )
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+
+          {/* Sticky Logout Footer */}
+          <div className="p-3 border-t border-border-subtle">
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#FFEBEE] text-status-rejected font-bold py-3 min-h-[48px] text-sm"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Logout</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

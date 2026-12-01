@@ -1,0 +1,234 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Toaster } from 'sonner';
+import { AuthProvider } from '@/contexts/AuthContext';
+import { ProtectedRoute } from '@/routes/ProtectedRoute';
+
+import { LoginPage } from '@/features/authentication/LoginPage';
+import { RoleSelectionPage } from '@/features/authentication/RoleSelectionPage';
+import { ForgotPasswordPage } from '@/features/authentication/ForgotPasswordPage';
+import { ChangePasswordPage } from '@/features/authentication/ChangePasswordPage';
+import { ProfilePage } from '@/features/authentication/ProfilePage';
+
+import { AdminDashboard } from '@/features/admin/AdminDashboard';
+import { UserManagementPage } from '@/features/admin/UserManagementPage';
+import { RoleAssignmentsPage } from '@/features/admin/RoleAssignmentsPage';
+import { NotificationLogsPage } from '@/features/admin/NotificationLogsPage';
+import {
+  AdminEventsPage,
+  AdminOdRecordsPage,
+  AuditLogsPage,
+  SystemSettingsPage,
+} from '@/features/admin/AdminSubPages';
+
+import { AcademicManagementHub } from '@/features/academic-management/AcademicManagementHub';
+import {
+  AcademicPeriodsPage,
+  ClassesPage,
+  DepartmentsPage,
+  FacultyManagementPage,
+  StudentManagementPage,
+  SubjectsAndMappingsPage,
+} from '@/features/academic-management/AcademicEntityPages';
+import { BulkImportPage } from '@/features/academic-management/BulkImportPage';
+import { TimetableManagementPage } from '@/features/timetable/TimetableManagementPage';
+
+import { StudentDashboard } from '@/features/student/StudentDashboard';
+import { ApplyOdPage } from '@/features/student/ApplyOdPage';
+import {
+  StudentPassesPage,
+  StudentRecordsPage,
+  StudentTimetablePage,
+} from '@/features/student/StudentRecordsAndPasses';
+
+import {
+  AhodDashboard,
+  AhodListPage,
+  AhodStudentsPage,
+} from '@/features/ahod/AhodPortal';
+
+import {
+  HodApprovedAndRevokedPage,
+  HodDashboard,
+  HodPendingApprovalsPage,
+} from '@/features/hod/HodPortal';
+import { HodSignaturePage } from '@/features/hod/HodSignaturePage';
+import {
+  HodAnalyticsPage,
+  HodReportsPage,
+} from '@/features/reports/HodAnalyticsAndReports';
+
+import {
+  CreateEventPage,
+  EventHeadDashboard,
+  EventHeadRetrospectivePage,
+  EventTrackingPage,
+  ManageEventParticipantsPage,
+  MyEventsPage,
+} from '@/features/events/EventHeadPortal';
+
+import {
+  ClassInchargeAnalyticsPage,
+  ClassInchargeDashboard,
+  ClassInchargePendingPage,
+  ClassInchargeStudentsPage,
+  ClassInchargeTimetablePage,
+} from '@/features/class-incharge/ClassInchargePortal';
+
+import {
+  MentorDashboard,
+  MentorHistoryPage,
+  MentorMenteesPage,
+  MentorPendingPage,
+} from '@/features/mentor/MentorPortal';
+
+import {
+  FacultyClassSummaryPage,
+  FacultyDashboard,
+  FacultyOdNotificationsPage,
+  FacultyStudentSearchPage,
+  FacultyTimetablePage,
+  FacultyVerifyPassPage,
+} from '@/features/faculty/FacultyPortal';
+
+import { VerifyPassPage } from '@/features/verification/VerifyPassPage';
+import { NotificationsPage } from '@/features/notifications/NotificationsPage';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            {/* Public routes */}
+            <Route path="/" element={<Navigate to="/login" replace />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/verify/:token" element={<VerifyPassPage />} />
+
+            {/* Authenticated common routes */}
+            <Route element={<ProtectedRoute allowFirstLoginPage />}>
+              <Route path="/change-password" element={<ChangePasswordPage />} />
+            </Route>
+
+            <Route element={<ProtectedRoute />}>
+              <Route path="/select-role" element={<RoleSelectionPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+            </Route>
+
+            {/* Admin Portal */}
+            <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
+              <Route path="/admin/dashboard" element={<AdminDashboard />} />
+              <Route path="/admin/users" element={<UserManagementPage />} />
+              <Route path="/admin/assignments" element={<RoleAssignmentsPage />} />
+              <Route path="/admin/academic" element={<AcademicManagementHub />} />
+              <Route path="/admin/academic/departments" element={<DepartmentsPage />} />
+              <Route path="/admin/academic/periods" element={<AcademicPeriodsPage />} />
+              <Route path="/admin/academic/classes" element={<ClassesPage />} />
+              <Route path="/admin/academic/faculty" element={<FacultyManagementPage />} />
+              <Route path="/admin/academic/students" element={<StudentManagementPage />} />
+              <Route path="/admin/academic/subjects" element={<SubjectsAndMappingsPage />} />
+              <Route path="/admin/academic/timetable" element={<TimetableManagementPage />} />
+              <Route path="/admin/academic/import" element={<BulkImportPage />} />
+              <Route path="/admin/od-records" element={<AdminOdRecordsPage />} />
+              <Route path="/admin/events" element={<AdminEventsPage />} />
+              <Route path="/admin/notification-logs" element={<NotificationLogsPage />} />
+              <Route path="/admin/audit-logs" element={<AuditLogsPage basePath="/admin" />} />
+              <Route path="/admin/reports" element={<HodReportsPage basePath="/admin" />} />
+              <Route path="/admin/settings" element={<SystemSettingsPage />} />
+            </Route>
+
+            {/* Student Portal */}
+            <Route element={<ProtectedRoute allowedRoles={['student']} />}>
+              <Route path="/student/dashboard" element={<StudentDashboard />} />
+              <Route path="/student/apply" element={<ApplyOdPage />} />
+              <Route path="/student/records" element={<StudentRecordsPage />} />
+              <Route path="/student/passes" element={<StudentPassesPage />} />
+              <Route path="/student/timetable" element={<StudentTimetablePage />} />
+            </Route>
+
+            {/* Faculty Portal */}
+            <Route element={<ProtectedRoute allowedRoles={['faculty']} />}>
+              <Route path="/faculty/dashboard" element={<FacultyDashboard />} />
+              <Route path="/faculty/timetable/today" element={<FacultyTimetablePage mode="today" />} />
+              <Route path="/faculty/timetable/weekly" element={<FacultyTimetablePage mode="weekly" />} />
+              <Route path="/faculty/notifications" element={<FacultyOdNotificationsPage />} />
+              <Route path="/faculty/class-summary" element={<FacultyClassSummaryPage />} />
+              <Route path="/faculty/student-search" element={<FacultyStudentSearchPage />} />
+              <Route path="/faculty/verify" element={<FacultyVerifyPassPage />} />
+            </Route>
+
+            {/* Class Incharge Portal */}
+            <Route element={<ProtectedRoute allowedRoles={['class_incharge']} />}>
+              <Route path="/class-incharge/dashboard" element={<ClassInchargeDashboard />} />
+              <Route path="/class-incharge/pending" element={<ClassInchargePendingPage />} />
+              <Route path="/class-incharge/students" element={<ClassInchargeStudentsPage />} />
+              <Route path="/class-incharge/timetable" element={<ClassInchargeTimetablePage />} />
+              <Route path="/class-incharge/analytics" element={<ClassInchargeAnalyticsPage />} />
+            </Route>
+
+            {/* Mentor Portal */}
+            <Route element={<ProtectedRoute allowedRoles={['mentor']} />}>
+              <Route path="/mentor/dashboard" element={<MentorDashboard />} />
+              <Route path="/mentor/pending" element={<MentorPendingPage />} />
+              <Route path="/mentor/mentees" element={<MentorMenteesPage />} />
+              <Route path="/mentor/history" element={<MentorHistoryPage />} />
+            </Route>
+
+            {/* AHOD Portal */}
+            <Route element={<ProtectedRoute allowedRoles={['ahod']} />}>
+              <Route path="/ahod/dashboard" element={<AhodDashboard />} />
+              <Route path="/ahod/pending" element={<AhodListPage mode="pending" />} />
+              <Route path="/ahod/approved" element={<AhodListPage mode="approved" />} />
+              <Route path="/ahod/rejected" element={<AhodListPage mode="rejected" />} />
+              <Route path="/ahod/students" element={<AhodStudentsPage />} />
+            </Route>
+
+            {/* HOD Portal */}
+            <Route element={<ProtectedRoute allowedRoles={['hod']} />}>
+              <Route path="/hod/dashboard" element={<HodDashboard />} />
+              <Route path="/hod/pending" element={<HodPendingApprovalsPage />} />
+              <Route path="/hod/signature" element={<HodSignaturePage />} />
+              <Route path="/hod/approved" element={<HodApprovedAndRevokedPage mode="approved" />} />
+              <Route path="/hod/rejected" element={<HodApprovedAndRevokedPage mode="rejected" />} />
+              <Route path="/hod/revoked" element={<HodApprovedAndRevokedPage mode="revoked" />} />
+              <Route path="/hod/analytics" element={<HodAnalyticsPage basePath="/hod" />} />
+              <Route path="/hod/reports" element={<HodReportsPage basePath="/hod" />} />
+              <Route path="/hod/audit-logs" element={<AuditLogsPage basePath="/hod" />} />
+            </Route>
+
+            {/* Event Head Portal */}
+            <Route element={<ProtectedRoute allowedRoles={['event_head']} />}>
+              <Route path="/event-head/dashboard" element={<EventHeadDashboard />} />
+              <Route path="/event-head/retrospective" element={<EventHeadRetrospectivePage />} />
+              <Route path="/event-head/create" element={<CreateEventPage />} />
+              <Route path="/event-head/events" element={<MyEventsPage />} />
+              <Route
+                path="/event-head/events/:eventId"
+                element={<ManageEventParticipantsPage />}
+              />
+              <Route path="/event-head/tracking" element={<EventTrackingPage />} />
+            </Route>
+
+            {/* Fallback */}
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          </Routes>
+        </BrowserRouter>
+        <Toaster position="top-right" richColors closeButton />
+      </AuthProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

@@ -1,0 +1,587 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import {
+  Bell,
+  Calendar,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  QrCode,
+  Search,
+  User,
+  Users,
+} from 'lucide-react';
+import { AppShell } from '@/layouts/AppShell';
+import { useAuth } from '@/contexts/AuthContext';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import {
+  CardSkeleton,
+  EmptyStateCard,
+  ErrorStateCard,
+  FeatureCard,
+  NotificationCard,
+  ResponsiveCardGrid,
+  StatCard,
+  TimetablePeriodCard,
+} from '@/components/shared/cards';
+import { QrScannerCard } from '@/features/verification/QrScannerCard';
+import { DAYS_OF_WEEK } from '@/lib/constants';
+import {
+  fetchFacultyOdNotifications,
+  fetchTimetablePeriods,
+} from '@/services/passproofService';
+import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
+import { extractErrorMessage, formatTime12h, getISTParts, toMinutes } from '@/lib/utils';
+
+function useFacultyProfile(userId?: string) {
+  return useQuery({
+    queryKey: ['faculty-me', userId],
+    enabled: Boolean(userId && isSupabaseConfigured),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('faculty')
+        .select('*, departments(name)')
+        .eq('user_id', userId!)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+export function FacultyDashboard() {
+  const { user } = useAuth();
+  const { dateStr: todayIST, dayOfWeek, timeStr } = getISTParts();
+  const nowMinutes = toMinutes(timeStr);
+
+  const facQuery = useFacultyProfile(user?.id);
+  const facultyId = facQuery.data?.id;
+
+  const ttQuery = useQuery({
+    queryKey: ['faculty-tt', facultyId],
+    enabled: Boolean(facultyId && isSupabaseConfigured),
+    queryFn: () => fetchTimetablePeriods({ facultyId: facultyId! }),
+  });
+
+  const notifsQuery = useQuery({
+    queryKey: ['faculty-od-notifs', facultyId],
+    enabled: Boolean(facultyId && isSupabaseConfigured),
+    queryFn: fetchFacultyOdNotifications,
+  });
+
+  const todayPeriods = (ttQuery.data ?? []).filter((p) => p.day_of_week === dayOfWeek);
+  const currentPeriod = todayPeriods.find(
+    (p) => nowMinutes >= toMinutes(p.start_time) && nowMinutes <= toMinutes(p.end_time),
+  );
+  const todayNotifs = (notifsQuery.data ?? []).filter(
+    (n) => n.od_date === todayIST && n.is_valid && !n.pass_is_revoked,
+  );
+  const unreadNotifs = (notifsQuery.data ?? []).filter((n) => !n.is_viewed && n.is_valid);
+  const uniqueStudentsOnOdToday = new Set(todayNotifs.map((n) => n.student_id)).size;
+
+  // Accurate per-period unique student count (NEVER copies total OD count across periods!)
+  const countStudentsForPeriod = (periodNum: number, classId: string) =>
+    new Set(
+      todayNotifs
+        .filter((n) => n.period_number === periodNum && n.class_id === classId)
+        .map((n) => n.student_id),
+    ).size;
+
+  return (
+    <AppShell title="Faculty Dashboard">
+      <div className="space-y-6">
+        {facQuery.data && (
+          <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-text-primary">
+                {facQuery.data.full_name}
+              </h2>
+              <p className="text-xs text-text-muted">
+                Staff ID: {facQuery.data.staff_id} •{' '}
+                {(facQuery.data.departments as { name?: string } | null)?.name}
+              </p>
+            </div>
+            <Badge variant="gold">
+              {currentPeriod
+                ? `Current: P${currentPeriod.period_number} (${currentPeriod.subject_code})`
+                : `Today: ${todayIST} IST`}
+            </Badge>
+          </div>
+        )}
+
+        <ResponsiveCardGrid variant="metrics">
+          <StatCard
+            label="Today's Assigned Classes"
+            value={todayPeriods.length}
+            icon={CalendarClock}
+          />
+          <StatCard
+            label="My Students on OD Today"
+            value={uniqueStudentsOnOdToday}
+            icon={Users}
+            accentTone="gold"
+          />
+          <StatCard
+            label="New OD Notifications"
+            value={unreadNotifs.length}
+            icon={Bell}
+            accentTone={unreadNotifs.length > 0 ? 'gold' : 'green'}
+            badgeText={unreadNotifs.length > 0 ? 'Unread' : 'All Read'}
+            badgeVariant={unreadNotifs.length > 0 ? 'pending' : 'approved'}
+          />
+          <StatCard
+            label="Current Period"
+            value={currentPeriod ? `P${currentPeriod.period_number}` : 'None'}
+            icon={Clock}
+          />
+        </ResponsiveCardGrid>
+
+        {/* Section 55.5 Faculty Feature Cards */}
+        <ResponsiveCardGrid variant="feature">
+          <FeatureCard
+            title="Today's Timetable"
+            description="View today's classes with live period-specific OD student counts."
+            icon={CalendarClock}
+            to="/faculty/timetable/today"
+            count={todayPeriods.length}
+            countLabel="periods"
+            primaryEmphasis
+          />
+          <FeatureCard
+            title="Weekly Timetable"
+            description="Full Mon–Sat authoritative teaching schedule."
+            icon={Calendar}
+            to="/faculty/timetable/weekly"
+          />
+          <FeatureCard
+            title="My OD Notifications"
+            description="Period-exact OD alerts filtered strictly to your classes."
+            icon={Bell}
+            to="/faculty/notifications"
+            count={unreadNotifs.length}
+            pendingCount={unreadNotifs.length}
+          />
+          <FeatureCard
+            title="Class Summary"
+            description="Filter approved OD students by date, period and subject."
+            icon={Users}
+            to="/faculty/class-summary"
+            count={uniqueStudentsOnOdToday}
+            countLabel="today"
+          />
+          <FeatureCard
+            title="Student Search"
+            description="Search student OD records and verify digital passes."
+            icon={Search}
+            to="/faculty/student-search"
+          />
+          <FeatureCard
+            title="Scan QR / Verify Pass"
+            description="Optical QR scanner and manual Pass ID verification."
+            icon={QrCode}
+            to="/faculty/verify"
+          />
+          <FeatureCard
+            title="My Profile"
+            description="Password, Phone OTP and Web Push settings."
+            icon={User}
+            to="/profile"
+          />
+        </ResponsiveCardGrid>
+
+        {/* Today's Period Cards */}
+        {todayPeriods.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-primary">
+              Today&apos;s Teaching Periods ({todayIST})
+            </h2>
+            <ResponsiveCardGrid variant="detail">
+              {todayPeriods.map((period) => {
+                const isCur =
+                  nowMinutes >= toMinutes(period.start_time) &&
+                  nowMinutes <= toMinutes(period.end_time);
+                const odCnt = countStudentsForPeriod(period.period_number, period.class_id);
+                return (
+                  <TimetablePeriodCard
+                    key={period.id}
+                    period={period}
+                    isCurrent={isCur}
+                    odCount={odCnt}
+                    onViewOdList={() =>
+                      (window.location.href = `/faculty/class-summary?period=${period.period_number}`)
+                    }
+                  />
+                );
+              })}
+            </ResponsiveCardGrid>
+          </section>
+        )}
+      </div>
+    </AppShell>
+  );
+}
+
+export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
+  const { user } = useAuth();
+  const { dayOfWeek, timeStr } = getISTParts();
+  const [selectedDay, setSelectedDay] = useState(dayOfWeek <= 6 ? dayOfWeek : 1);
+  const nowMinutes = toMinutes(timeStr);
+
+  const facQuery = useFacultyProfile(user?.id);
+  const ttQuery = useQuery({
+    queryKey: ['faculty-tt', facQuery.data?.id],
+    enabled: Boolean(facQuery.data?.id && isSupabaseConfigured),
+    queryFn: () => fetchTimetablePeriods({ facultyId: facQuery.data!.id }),
+  });
+
+  const targetDay = mode === 'today' ? (dayOfWeek <= 6 ? dayOfWeek : 1) : selectedDay;
+  const periods = (ttQuery.data ?? []).filter((p) => p.day_of_week === targetDay);
+
+  return (
+    <AppShell
+      title={mode === 'today' ? "Today's Timetable" : 'Weekly Teaching Timetable'}
+      breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Timetable' }]}
+    >
+      <div className="space-y-4">
+        {mode === 'weekly' && (
+          <div className="flex flex-wrap gap-2">
+            {DAYS_OF_WEEK.map((d) => (
+              <Button
+                key={d.value}
+                size="sm"
+                variant={selectedDay === d.value ? 'default' : 'outline'}
+                onClick={() => setSelectedDay(d.value)}
+              >
+                {d.label}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {ttQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : periods.length === 0 ? (
+          <EmptyStateCard title="No classes scheduled" description="No published timetable periods found for this day." />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {periods.map((p) => (
+              <TimetablePeriodCard
+                key={p.id}
+                period={p}
+                isCurrent={
+                  targetDay === dayOfWeek &&
+                  nowMinutes >= toMinutes(p.start_time) &&
+                  nowMinutes <= toMinutes(p.end_time)
+                }
+              />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+      </div>
+    </AppShell>
+  );
+}
+
+export function FacultyOdNotificationsPage() {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const [tab, setTab] = useState<'all' | 'new' | 'viewed' | 'revoked'>('all');
+  const [dateFilter, setDateFilter] = useState('');
+
+  const facQuery = useFacultyProfile(user?.id);
+  const notifsQuery = useQuery({
+    queryKey: ['faculty-od-notifs', facQuery.data?.id],
+    enabled: Boolean(facQuery.data?.id && isSupabaseConfigured),
+    queryFn: fetchFacultyOdNotifications,
+  });
+
+  // Live Supabase Realtime subscription scoped to this faculty member
+  useEffect(() => {
+    if (!facQuery.data?.id || !isSupabaseConfigured) return;
+    const channel = supabase
+      .channel(`faculty-od-${facQuery.data.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'faculty_od_notifications',
+          filter: `faculty_id=eq.${facQuery.data.id}`,
+        },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ['faculty-od-notifs'] });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [facQuery.data?.id, queryClient]);
+
+  const handleMarkViewed = async (id: string) => {
+    try {
+      const { error } = await supabase
+        .from('faculty_od_notifications')
+        .update({ is_viewed: true, viewed_at: new Date().toISOString() })
+        .eq('id', id);
+      if (error) throw error;
+      await queryClient.invalidateQueries({ queryKey: ['faculty-od-notifs'] });
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    }
+  };
+
+  const rows = (notifsQuery.data ?? []).filter((n) => {
+    if (tab === 'new' && (n.is_viewed || !n.is_valid)) return false;
+    if (tab === 'viewed' && !n.is_viewed) return false;
+    if (tab === 'revoked' && n.is_valid && !n.pass_is_revoked) return false;
+    if (dateFilter && n.od_date !== dateFilter) return false;
+    return true;
+  });
+
+  return (
+    <AppShell
+      title="My OD Notifications (Timetable-Matched)"
+      breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'My OD Notifications' }]}
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-2">
+            {(['all', 'new', 'viewed', 'revoked'] as const).map((t) => (
+              <Button
+                key={t}
+                size="sm"
+                variant={tab === t ? 'default' : 'outline'}
+                onClick={() => setTab(t)}
+              >
+                {t.toUpperCase()}
+              </Button>
+            ))}
+          </div>
+          <Input
+            type="date"
+            aria-label="Filter by OD date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            className="w-44 h-10"
+          />
+        </div>
+
+        {notifsQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : notifsQuery.isError ? (
+          <ErrorStateCard message={extractErrorMessage(notifsQuery.error)} onRetry={() => notifsQuery.refetch()} />
+        ) : rows.length === 0 ? (
+          <EmptyStateCard
+            title="No timetable-matched OD notifications"
+            description="Only students enrolled in your periods whose HOD-approved OD overlaps your class time appear here."
+          />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {rows.map((item) => (
+              <NotificationCard
+                key={item.id}
+                item={item}
+                onMarkViewed={() => void handleMarkViewed(item.id)}
+                onViewPass={() => (window.location.href = `/faculty/verify?passId=${item.pass_code || ''}`)}
+              />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+      </div>
+    </AppShell>
+  );
+}
+
+export function FacultyClassSummaryPage() {
+  const { dateStr: todayIST } = getISTParts();
+  const [date, setDate] = useState(todayIST);
+  const [periodNum, setPeriodNum] = useState('');
+
+  const summaryQuery = useQuery({
+    queryKey: ['faculty-class-summary', date, periodNum],
+    enabled: isSupabaseConfigured,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_faculty_class_summary', {
+        p_date: date,
+        p_period_number: periodNum ? Number(periodNum) : null,
+      });
+      if (error) throw error;
+      return (data ?? []) as Array<{
+        faculty_od_notification_id: string;
+        period_number: number;
+        period_start: string;
+        period_end: string;
+        overlap_start: string;
+        overlap_end: string;
+        subject_code: string;
+        subject_name: string;
+        class_name: string;
+        student_id: string;
+        student_name: string;
+        roll_no: string;
+        od_type: string;
+        event_or_activity_name: string;
+        pass_id: string;
+        validity: string;
+      }>;
+    },
+  });
+
+  const uniqueStudents = useMemo(
+    () => new Set((summaryQuery.data ?? []).map((r) => r.student_id)).size,
+    [summaryQuery.data],
+  );
+
+  return (
+    <AppShell
+      title="Faculty Class Summary"
+      breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Class Summary' }]}
+    >
+      <div className="space-y-4">
+        <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="w-44 h-11"
+            />
+            <select
+              aria-label="Filter by period"
+              value={periodNum}
+              onChange={(e) => setPeriodNum(e.target.value)}
+              className="h-11 rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm"
+            >
+              <option value="">All My Periods</option>
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
+                <option key={p} value={p}>
+                  Period {p}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Badge variant="lavender">
+            {uniqueStudents} Unique Student(s) on HOD-Approved OD
+          </Badge>
+        </div>
+
+        {summaryQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : (summaryQuery.data ?? []).length === 0 ? (
+          <EmptyStateCard
+            title="No students on OD for selected date/period"
+            description="Only HOD-approved ODs overlapping your assigned teaching periods are shown."
+          />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {(summaryQuery.data ?? []).map((row) => (
+              <div
+                key={row.faculty_od_notification_id}
+                className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-text-primary">{row.student_name}</h4>
+                    <p className="font-inter text-xs font-semibold text-primary-container">
+                      {row.roll_no} • {row.class_name}
+                    </p>
+                  </div>
+                  <Badge variant="approved">
+                    <CheckCircle2 className="h-3 w-3" />
+                    {row.pass_id}
+                  </Badge>
+                </div>
+                <p className="text-xs text-text-muted">
+                  P{row.period_number} • {row.subject_code} ({row.subject_name})
+                </p>
+                <p className="text-xs font-semibold text-primary">
+                  Overlap: {formatTime12h(row.overlap_start)} – {formatTime12h(row.overlap_end)}
+                </p>
+                <p className="text-xs text-on-surface-variant">{row.event_or_activity_name}</p>
+              </div>
+            ))}
+          </ResponsiveCardGrid>
+        )}
+      </div>
+    </AppShell>
+  );
+}
+
+export function FacultyStudentSearchPage() {
+  const [queryText, setQueryText] = useState('');
+  const [results, setResults] = useState<Array<{ id: string; full_name: string; roll_no: string; section: string; year_of_study: number }>>([]);
+  const [searching, setSearching] = useState(false);
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSearching(true);
+    try {
+      const q = queryText.trim();
+      const { data, error } = await supabase
+        .from('students')
+        .select('id, full_name, roll_no, section, year_of_study')
+        .or(`roll_no.ilike.%${q}%,full_name.ilike.%${q}%`)
+        .limit(20);
+      if (error) throw error;
+      setResults(data ?? []);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  return (
+    <AppShell
+      title="Authorized Student Search"
+      breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Student Search' }]}
+    >
+      <div className="space-y-4">
+        <form onSubmit={handleSearch} className="flex gap-2 max-w-xl">
+          <Input
+            placeholder="Search assigned class students by Roll No or Name..."
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+            required
+          />
+          <Button type="submit" disabled={searching}>
+            <Search className="h-4 w-4" />
+            Search
+          </Button>
+        </form>
+
+        <ResponsiveCardGrid variant="detail">
+          {results.map((st) => (
+            <div key={st.id} className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card">
+              <div className="flex items-center justify-between">
+                <h4 className="font-bold text-sm">{st.full_name}</h4>
+                <Badge variant="lavender">{st.roll_no}</Badge>
+              </div>
+              <p className="text-xs text-text-muted mt-1">
+                Year {st.year_of_study} • Section {st.section}
+              </p>
+            </div>
+          ))}
+        </ResponsiveCardGrid>
+      </div>
+    </AppShell>
+  );
+}
+
+export function FacultyVerifyPassPage() {
+  return (
+    <AppShell
+      title="Verify OD Pass (QR & Manual ID)"
+      breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Verify Pass' }]}
+    >
+      <div className="max-w-xl mx-auto">
+        <QrScannerCard />
+      </div>
+    </AppShell>
+  );
+}
