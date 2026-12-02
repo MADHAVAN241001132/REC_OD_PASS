@@ -40,6 +40,100 @@ export async function downloadImportTemplateXlsx(dataset: ImportDatasetType): Pr
   );
 }
 
+
+
+export interface PeriodOdExportMeta {
+  department: string;
+  year: string;
+  semester: string;
+  section: string;
+  subjectName: string;
+  subjectCode: string;
+  facultyName: string;
+  dateLabel: string;
+  periodNumber: number;
+  timeSlot: string;
+  generatedAt: string;
+}
+
+export interface PeriodOdExportRow {
+  sno: number;
+  studentName: string;
+  rollNo: string;
+  eventOrReason: string;
+  odTiming: string;
+  passId: string;
+  status: string;
+}
+
+export async function exportPeriodWiseOdExcel(
+  meta: PeriodOdExportMeta,
+  students: PeriodOdExportRow[],
+  filename: string,
+): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Period Approved OD');
+
+  const titleRow = ws.addRow(['Rajalakshmi Engineering College — Period-Wise Approved OD Report']);
+  titleRow.font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
+  titleRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF681B91' } };
+  ws.mergeCells('A1:G1');
+
+  const metaRows: string[][] = [
+    ['Department', meta.department, 'Year / Section', `${meta.year} / ${meta.section}`],
+    ['Semester', meta.semester, 'Subject', `${meta.subjectName} (${meta.subjectCode})`],
+    ['Faculty', meta.facultyName, 'Date & Period', `${meta.dateLabel} — Period ${meta.periodNumber} (${meta.timeSlot})`],
+    ['Total Approved OD', String(students.length), 'Generated At', meta.generatedAt],
+  ];
+  for (const mr of metaRows) {
+    const r = ws.addRow(mr);
+    r.getCell(1).font = { bold: true };
+    r.getCell(3).font = { bold: true };
+  }
+  ws.addRow([]);
+
+  const headers = [
+    'S.No.',
+    'Student Name',
+    'Roll Number',
+    'Event/Reason',
+    'OD Timing',
+    'OD Pass ID',
+    'Status',
+  ];
+  const headerRow = ws.addRow(headers);
+  headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF681B91' } };
+
+  for (const st of students) {
+    ws.addRow([
+      st.sno,
+      sanitizeSpreadsheetCell(st.studentName),
+      sanitizeSpreadsheetCell(st.rollNo),
+      sanitizeSpreadsheetCell(st.eventOrReason),
+      sanitizeSpreadsheetCell(st.odTiming),
+      sanitizeSpreadsheetCell(st.passId),
+      sanitizeSpreadsheetCell(st.status),
+    ]);
+  }
+
+  ws.columns = [
+    { width: 8 },
+    { width: 24 },
+    { width: 16 },
+    { width: 32 },
+    { width: 22 },
+    { width: 20 },
+    { width: 16 },
+  ];
+
+  const buf = await wb.xlsx.writeBuffer();
+  triggerBlobDownload(
+    new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`,
+  );
+}
+
 export async function exportRecordsToExcel(
   filename: string,
   sheetName: string,

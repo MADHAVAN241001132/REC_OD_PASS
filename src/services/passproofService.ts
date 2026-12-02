@@ -127,6 +127,7 @@ export async function fetchTimetablePeriods(filters: {
     academic_year_id: String(row.academic_year_id),
     semester_id: String(row.semester_id),
     year_of_study: Number(row.year_of_study),
+    section: row.section ? String(row.section) : undefined,
     class_id: String(row.class_id),
     class_name: row.class_name ? String(row.class_name) : undefined,
     day_of_week: Number(row.day_of_week),

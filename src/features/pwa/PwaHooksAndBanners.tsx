@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, Share, Smartphone, WifiOff, X } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { Button } from '@/components/ui/button';
@@ -20,15 +20,89 @@ export function PwaBanners({ isOnline }: { isOnline: boolean }) {
     }
   });
   const [isInstalled, setIsInstalled] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [confirmDirtyReload, setConfirmDirtyReload] = useState(false);
+  const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
+  const reloadingRef = useRef(false);
 
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
   } = useRegisterSW({
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration) return;
+      registrationRef.current = registration;
+    },
     onRegisterError(err) {
       console.warn('SW registration error:', err);
     },
   });
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const onControllerChange = () => {
+      if (reloadingRef.current) return;
+      reloadingRef.current = true;
+      setNeedRefresh(false);
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+
+    const checkUpdate = () => {
+      if (navigator.onLine && registrationRef.current) {
+        void registrationRef.current.update().catch(() => {});
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checkUpdate();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = window.setInterval(checkUpdate, 30 * 60 * 1000);
+
+    return () => {
+      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
+    };
+  }, [setNeedRefresh]);
+
+  const hasUnsavedFormInput = (): boolean => {
+    const fields = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'main form input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), main form textarea',
+    );
+    for (const el of fields) {
+      if (el.value && el.value !== el.defaultValue) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const handleRefreshToUpdate = async (force = false) => {
+    if (!force && hasUnsavedFormInput()) {
+      setConfirmDirtyReload(true);
+      return;
+    }
+    setConfirmDirtyReload(false);
+    setUpdating(true);
+    try {
+      const reg = registrationRef.current ?? (await navigator.serviceWorker?.getRegistration());
+      if (reg?.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      await updateServiceWorker(true);
+      // Fallback reload if controllerchange already fired or no waiting SW
+      window.setTimeout(() => {
+        if (!reloadingRef.current) {
+          reloadingRef.current = true;
+          setNeedRefresh(false);
+          window.location.reload();
+        }
+      }, 1500);
+    } catch {
+      setUpdating(false);
+    }
+  };
 
   useEffect(() => {
     const standalone =
@@ -81,23 +155,56 @@ export function PwaBanners({ isOnline }: { isOnline: boolean }) {
       )}
 
       {needRefresh && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-primary-container/30 bg-rec-lavender px-4 py-2.5 text-xs text-primary">
-          <span className="font-semibold">
-            A new version of PassProof is available. Refresh when ready (unsaved forms stay intact
-            until you refresh).
+        <div
+          role="status"
+          className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 rounded-xl border border-primary-container/30 bg-rec-lavender px-3 py-2 sm:px-4 sm:py-2.5 text-[11px] sm:text-xs text-primary"
+        >
+          <span className="font-semibold leading-snug">
+            {confirmDirtyReload
+              ? 'Unsaved form changes detected. Reload now to apply update?'
+              : 'New version of PassProof is ready.'}
           </span>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button size="sm" onClick={() => updateServiceWorker(true)}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              Refresh to Update
-            </Button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {confirmDirtyReload ? (
+              <>
+                <Button
+                  size="sm"
+                  className="h-7 px-2.5 text-[11px]"
+                  disabled={updating}
+                  onClick={() => void handleRefreshToUpdate(true)}
+                >
+                  Confirm Reload
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2.5 text-[11px]"
+                  onClick={() => setConfirmDirtyReload(false)}
+                >
+                  Later
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                className="h-7 px-2.5 text-[11px]"
+                disabled={updating}
+                onClick={() => void handleRefreshToUpdate(false)}
+              >
+                <RefreshCw className={`h-3 w-3 ${updating ? 'animate-spin' : ''}`} />
+                {updating ? 'Updating...' : 'Refresh to Update'}
+              </Button>
+            )}
             <button
               type="button"
-              onClick={() => setNeedRefresh(false)}
+              onClick={() => {
+                setConfirmDirtyReload(false);
+                setNeedRefresh(false);
+              }}
               aria-label="Dismiss update"
-              className="p-1.5 text-primary"
+              className="p-1 text-primary"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>

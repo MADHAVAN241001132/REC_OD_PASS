@@ -31,7 +31,6 @@ import {
   ResponsiveCardGrid,
   StatCard,
   StudentCard,
-  TimetablePeriodCard,
 } from '@/components/shared/cards';
 import {
   fetchOdApplications,
@@ -39,9 +38,9 @@ import {
 } from '@/services/passproofService';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { WeeklyTimetableGrid } from '@/components/shared/WeeklyTimetableGrid';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
-import { DAYS_OF_WEEK } from '@/lib/constants';
 import { extractErrorMessage, getISTParts } from '@/lib/utils';
 import type { OdApplication, StudentRecord } from '@/types/domain';
 
@@ -397,13 +396,22 @@ export function ClassInchargeTimetablePage() {
   const { user } = useAuth();
   const assignQuery = useAssignedClass(user?.id);
   const cls = assignQuery.data?.classes as { id: string } | null;
-  const [day, setDay] = useState(1);
 
   const periodsQuery = useQuery({
-    queryKey: ['ci-timetable', cls?.id, day],
+    queryKey: ['ci-timetable-weekly', cls?.id],
     enabled: Boolean(cls?.id && isSupabaseConfigured),
-    queryFn: () => fetchTimetablePeriods({ classId: cls!.id, dayOfWeek: day }),
+    queryFn: () => fetchTimetablePeriods({ classId: cls!.id }),
   });
+
+  const odsQuery = useQuery({
+    queryKey: ['ci-timetable-approved-ods', cls?.id],
+    enabled: Boolean(cls?.id && isSupabaseConfigured),
+    queryFn: () => fetchOdApplications({ statuses: ['hod_approved'] }),
+  });
+
+  const classApprovedOds = (odsQuery.data ?? []).filter(
+    (o) => o.class_id === cls?.id && o.status === 'hod_approved' && o.pass && !o.pass.is_revoked,
+  );
 
   return (
     <AppShell
@@ -414,28 +422,14 @@ export function ClassInchargeTimetablePage() {
       ]}
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          {DAYS_OF_WEEK.map((d) => (
-            <Button
-              key={d.value}
-              size="sm"
-              variant={day === d.value ? 'default' : 'outline'}
-              onClick={() => setDay(d.value)}
-            >
-              {d.label}
-            </Button>
-          ))}
-        </div>
         {periodsQuery.isLoading ? (
           <CardSkeleton count={4} />
-        ) : (periodsQuery.data ?? []).length === 0 ? (
-          <EmptyStateCard title="No timetable entries" description="No periods published for this day." />
         ) : (
-          <ResponsiveCardGrid variant="detail">
-            {(periodsQuery.data ?? []).map((p) => (
-              <TimetablePeriodCard key={p.id} period={p} />
-            ))}
-          </ResponsiveCardGrid>
+          <WeeklyTimetableGrid
+            mode="staff"
+            periods={periodsQuery.data ?? []}
+            staffApprovedOds={classApprovedOds}
+          />
         )}
       </div>
     </AppShell>

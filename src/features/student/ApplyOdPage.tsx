@@ -552,6 +552,7 @@ export function ApplyOdPage() {
               open={previewOpen}
               onOpenChange={setPreviewOpen}
               url={previewUrl}
+              file={proofFile}
               fileName={proofFile.name}
               mimeType={proofFile.type}
             />

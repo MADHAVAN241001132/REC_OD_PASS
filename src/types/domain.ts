@@ -171,6 +171,7 @@ export interface TimetablePeriod {
   academic_year_id: string;
   semester_id: string;
   year_of_study: number;
+  section?: string;
   class_id: string;
   class_name?: string;
   department_name?: string;

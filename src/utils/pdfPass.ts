@@ -146,3 +146,138 @@ export function generateOdReportPdf(
 
   doc.save(filename);
 }
+
+async function loadRecLogoDataUrl(): Promise<string | null> {
+  try {
+    const res = await fetch('/branding/rec-logo.png');
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export interface PeriodOdPdfMeta {
+  department: string;
+  year: string;
+  semester: string;
+  section: string;
+  subjectName: string;
+  subjectCode: string;
+  facultyName: string;
+  dateLabel: string;
+  periodNumber: number;
+  timeSlot: string;
+  generatedAt: string;
+}
+
+export interface PeriodOdPdfRow {
+  sno: number;
+  studentName: string;
+  rollNo: string;
+  eventOrReason: string;
+  odTiming: string;
+  passId: string;
+  status: string;
+}
+
+export async function generatePeriodWiseOdPdf(
+  meta: PeriodOdPdfMeta,
+  students: PeriodOdPdfRow[],
+  filename: string,
+): Promise<void> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const logoDataUrl = await loadRecLogoDataUrl();
+
+  // Header band
+  doc.setFillColor(104, 27, 145); // #681B91
+  doc.rect(0, 0, pageWidth, 26, 'F');
+  doc.setFillColor(233, 185, 73); // #E9B949
+  doc.rect(0, 26, pageWidth, 1.8, 'F');
+
+  if (logoDataUrl) {
+    doc.addImage(logoDataUrl, 'PNG', 10, 4, 18, 18);
+  }
+
+  const textX = logoDataUrl ? 32 : 12;
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.text('RAJALAKSHMI ENGINEERING COLLEGE', textX, 11);
+  doc.setFontSize(10.5);
+  doc.setTextColor(233, 185, 73);
+  doc.text('Period-Wise Approved OD Report', textX, 18);
+
+  // Metadata summary table
+  autoTable(doc, {
+    startY: 32,
+    margin: { left: 10, right: 10 },
+    theme: 'grid',
+    styles: { fontSize: 8.5, cellPadding: 2.2, textColor: [37, 37, 37] },
+    body: [
+      ['Department', meta.department, 'Year / Section', `${meta.year} / ${meta.section}`],
+      ['Semester', meta.semester, 'Subject', `${meta.subjectName} (${meta.subjectCode})`],
+      ['Faculty Name', meta.facultyName, 'Date & Time Slot', `${meta.dateLabel} • P${meta.periodNumber} (${meta.timeSlot})`],
+      ['Total Approved OD', String(students.length), 'Generated At', meta.generatedAt],
+    ],
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: [243, 232, 250], cellWidth: 30 },
+      1: { cellWidth: 62 },
+      2: { fontStyle: 'bold', fillColor: [243, 232, 250], cellWidth: 32 },
+      3: { cellWidth: 'auto' },
+    },
+  });
+
+  const afterMetaY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 64;
+
+  autoTable(doc, {
+    startY: afterMetaY + 5,
+    margin: { left: 10, right: 10, bottom: 18 },
+    showHead: 'everyPage',
+    head: [['S.No.', 'Student Name', 'Roll Number', 'Event/Reason', 'OD Timing', 'OD Pass ID', 'Status']],
+    body: students.map((s) => [
+      String(s.sno),
+      s.studentName,
+      s.rollNo,
+      s.eventOrReason,
+      s.odTiming,
+      s.passId,
+      s.status,
+    ]),
+    styles: { fontSize: 8, cellPadding: 2.2, textColor: [37, 37, 37] },
+    headStyles: { fillColor: [104, 27, 145], textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [246, 243, 242] },
+    columnStyles: {
+      0: { cellWidth: 11, halign: 'center' },
+      1: { cellWidth: 32 },
+      2: { cellWidth: 24 },
+      3: { cellWidth: 'auto' },
+      4: { cellWidth: 30 },
+      5: { cellWidth: 28 },
+      6: { cellWidth: 18 },
+    },
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(233, 185, 73);
+    doc.setLineWidth(0.5);
+    doc.line(10, pageHeight - 12, pageWidth - 10, pageHeight - 12);
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 100, 100);
+    doc.text(`Generated: ${meta.generatedAt}`, 10, pageHeight - 7);
+    doc.text(`Page ${i} of ${totalPages}`, pageWidth - 10, pageHeight - 7, { align: 'right' });
+  }
+
+  doc.save(filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
+}

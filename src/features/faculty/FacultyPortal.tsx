@@ -221,8 +221,6 @@ export function FacultyDashboard() {
 
 export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
   const { user } = useAuth();
-  const { dayOfWeek, timeStr } = getISTParts();
-  const nowMinutes = toMinutes(timeStr);
 
   const facQuery = useFacultyProfile(user?.id);
   const ttQuery = useQuery({
@@ -237,9 +235,6 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
     queryFn: fetchFacultyOdNotifications,
   });
 
-  const targetDay = dayOfWeek <= 6 ? dayOfWeek : 1;
-  const periods = (ttQuery.data ?? []).filter((p) => p.day_of_week === targetDay);
-
   return (
     <AppShell
       title={mode === 'today' ? "Today's Timetable" : 'Weekly Teaching Timetable'}
@@ -248,27 +243,14 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
       <div className="space-y-4">
         {ttQuery.isLoading ? (
           <CardSkeleton count={4} />
-        ) : mode === 'weekly' ? (
+        ) : (
           <WeeklyTimetableGrid
             mode="faculty"
+            initialViewLayout={mode === 'today' ? 'daily' : 'weekly'}
             periods={ttQuery.data ?? []}
             facultyNotifications={notifsQuery.data ?? []}
+            facultyNameOverride={facQuery.data?.full_name || user?.full_name}
           />
-        ) : periods.length === 0 ? (
-          <EmptyStateCard title="No classes scheduled" description="No published timetable periods found for today." />
-        ) : (
-          <ResponsiveCardGrid variant="detail">
-            {periods.map((p) => (
-              <TimetablePeriodCard
-                key={p.id}
-                period={p}
-                isCurrent={
-                  nowMinutes >= toMinutes(p.start_time) &&
-                  nowMinutes <= toMinutes(p.end_time)
-                }
-              />
-            ))}
-          </ResponsiveCardGrid>
         )}
       </div>
     </AppShell>

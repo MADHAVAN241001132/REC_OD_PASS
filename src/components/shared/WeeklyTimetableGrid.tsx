@@ -12,9 +12,26 @@ import {
 } from '@/components/ui/dialog';
 import { DAYS_OF_WEEK } from '@/lib/constants';
 import { cn, formatDateReadable, formatTime12h, getISTParts, toMinutes } from '@/lib/utils';
-import { exportRecordsToCsv } from '@/utils/spreadsheet';
-import { buildVerificationUrl } from '@/utils/pdfPass';
-import type { FacultyOdNotification, OdPass, TimetablePeriod } from '@/types/domain';
+import { exportPeriodWiseOdExcel, type PeriodOdExportMeta } from '@/utils/spreadsheet';
+import { buildVerificationUrl, generatePeriodWiseOdPdf } from '@/utils/pdfPass';
+import type {
+  FacultyOdNotification,
+  OdApplication,
+  OdPass,
+  TimetablePeriod,
+} from '@/types/domain';
+
+interface StaffPeriodStudent {
+  id: string;
+  student_name: string;
+  roll_no: string;
+  class_name: string;
+  event_or_reason: string;
+  pass_id: string;
+  start_time: string;
+  end_time: string;
+  status_label: string;
+}
 
 function addDaysISO(isoDate: string, delta: number): string {
   const d = new Date(`${isoDate}T12:00:00+05:30`);
@@ -44,27 +61,36 @@ export function WeeklyTimetableGrid({
   periods,
   studentPasses = [],
   facultyNotifications = [],
+  staffApprovedOds = [],
+  initialViewLayout = 'weekly',
+  semesterLabel = 'Current Semester',
+  facultyNameOverride,
 }: {
-  mode: 'student' | 'faculty';
+  mode: 'student' | 'faculty' | 'staff';
   periods: TimetablePeriod[];
   studentPasses?: OdPass[];
   facultyNotifications?: FacultyOdNotification[];
+  staffApprovedOds?: OdApplication[];
+  initialViewLayout?: 'weekly' | 'daily';
+  semesterLabel?: string;
+  facultyNameOverride?: string;
 }) {
   const { dateStr: todayIST, dayOfWeek, timeStr } = getISTParts();
   const nowMinutes = toMinutes(timeStr);
 
   const [weekMonday, setWeekMonday] = useState(() => getMondayOfWeek(todayIST));
   const [selectedDay, setSelectedDay] = useState(() => (dayOfWeek <= 6 ? dayOfWeek : 1));
-  const [viewLayout, setViewLayout] = useState<'weekly' | 'daily'>('weekly');
+  const [viewLayout, setViewLayout] = useState<'weekly' | 'daily'>(initialViewLayout);
 
   // Modal state for clicking an OD-affected period
   const [modalPeriod, setModalPeriod] = useState<{
     period: TimetablePeriod;
     dateISO: string;
     matchingPasses: OdPass[];
-    matchingStudents: FacultyOdNotification[];
+    matchingStudents: StaffPeriodStudent[];
   } | null>(null);
   const [modalSearch, setModalSearch] = useState('');
+  const [exportBusy, setExportBusy] = useState(false);
 
   const weekDays = useMemo(
     () =>
@@ -90,18 +116,57 @@ export function WeeklyTimetableGrid({
     );
   };
 
-  const getFacultyMatches = (period: TimetablePeriod, dateISO: string): FacultyOdNotification[] => {
-    const seen = new Set<string>();
-    return facultyNotifications.filter((n) => {
-      if (n.pass_is_revoked || !n.is_valid) return false;
-      if (n.od_date !== dateISO || n.class_id !== period.class_id) return false;
-      const pStart = n.pass_start_time || n.overlap_start;
-      const pEnd = n.pass_end_time || n.overlap_end;
-      if (!overlapsInterval(pStart, pEnd, period.start_time, period.end_time)) return false;
-      if (seen.has(n.student_id)) return false;
-      seen.add(n.student_id);
-      return true;
-    });
+  const getStaffMatches = (period: TimetablePeriod, dateISO: string): StaffPeriodStudent[] => {
+    if (mode === 'faculty') {
+      const seen = new Set<string>();
+      return facultyNotifications
+        .filter((n) => {
+          if (n.pass_is_revoked || !n.is_valid) return false;
+          if (n.od_date !== dateISO || n.class_id !== period.class_id) return false;
+          const pStart = n.pass_start_time || n.overlap_start;
+          const pEnd = n.pass_end_time || n.overlap_end;
+          if (!overlapsInterval(pStart, pEnd, period.start_time, period.end_time)) return false;
+          if (seen.has(n.student_id)) return false;
+          seen.add(n.student_id);
+          return true;
+        })
+        .map((n) => ({
+          id: n.id,
+          student_name: n.student_name ?? 'Student',
+          roll_no: n.roll_no ?? '-',
+          class_name: n.class_name ?? period.class_name ?? '-',
+          event_or_reason: n.od_reason ?? 'Approved On-Duty',
+          pass_id: n.pass_code ?? '-',
+          start_time: n.pass_start_time || n.overlap_start,
+          end_time: n.pass_end_time || n.overlap_end,
+          status_label: 'Approved',
+        }));
+    }
+    if (mode === 'staff') {
+      const seen = new Set<string>();
+      return staffApprovedOds
+        .filter((o) => {
+          if (o.status !== 'hod_approved' || !o.pass || o.pass.is_revoked) return false;
+          if (o.class_id !== period.class_id) return false;
+          if (o.start_date > dateISO || o.end_date < dateISO) return false;
+          if (!overlapsInterval(o.start_time, o.end_time, period.start_time, period.end_time)) return false;
+          if (seen.has(o.student_id)) return false;
+          seen.add(o.student_id);
+          return true;
+        })
+        .map((o) => ({
+          id: o.id,
+          student_name: o.student_name ?? 'Student',
+          roll_no: o.roll_no ?? '-',
+          class_name: o.class_name ?? period.class_name ?? '-',
+          event_or_reason: o.event_or_activity_name || o.reason,
+          pass_id: o.pass?.pass_id ?? '-',
+          start_time: o.start_time,
+          end_time: o.end_time,
+          status_label: 'Approved',
+        }));
+    }
+    return [];
   };
 
   const openPeriodDetails = (period: TimetablePeriod, dateISO: string) => {
@@ -110,7 +175,7 @@ export function WeeklyTimetableGrid({
       period,
       dateISO,
       matchingPasses: mode === 'student' ? getStudentMatches(period, dateISO) : [],
-      matchingStudents: mode === 'faculty' ? getFacultyMatches(period, dateISO) : [],
+      matchingStudents: mode !== 'student' ? getStaffMatches(period, dateISO) : [],
     });
   };
 
@@ -259,9 +324,9 @@ export function WeeklyTimetableGrid({
                             nowMinutes <= toMinutes(period.end_time);
                           const stuMatches =
                             mode === 'student' ? getStudentMatches(period, d.dateISO) : [];
-                          const facMatches =
-                            mode === 'faculty' ? getFacultyMatches(period, d.dateISO) : [];
-                          const hasOd = stuMatches.length > 0 || facMatches.length > 0;
+                          const staffMatches =
+                            mode !== 'student' ? getStaffMatches(period, d.dateISO) : [];
+                          const hasOd = stuMatches.length > 0 || staffMatches.length > 0;
 
                           return (
                             <button
@@ -294,9 +359,9 @@ export function WeeklyTimetableGrid({
                                   Approved OD
                                 </span>
                               )}
-                              {mode === 'faculty' && facMatches.length > 0 && (
+                              {mode !== 'student' && staffMatches.length > 0 && (
                                 <span className="mt-1 inline-block rounded-full bg-[#FFF8E1] border border-[#FFE082] text-[#B78103] px-2 py-0.5 text-[10px] font-bold">
-                                  {facMatches.length} {facMatches.length === 1 ? 'Student' : 'Students'} on OD
+                                  {staffMatches.length} {staffMatches.length === 1 ? 'Student' : 'Students'} on OD
                                 </span>
                               )}
                             </button>
@@ -342,8 +407,8 @@ export function WeeklyTimetableGrid({
             dailyPeriods.map((period) => {
               const stuMatches =
                 mode === 'student' ? getStudentMatches(period, selectedDayObj.dateISO) : [];
-              const facMatches =
-                mode === 'faculty' ? getFacultyMatches(period, selectedDayObj.dateISO) : [];
+              const staffMatches =
+                mode !== 'student' ? getStaffMatches(period, selectedDayObj.dateISO) : [];
               const isCurrentPeriod =
                 selectedDayObj.dateISO === todayIST &&
                 nowMinutes >= toMinutes(period.start_time) &&
@@ -371,9 +436,9 @@ export function WeeklyTimetableGrid({
                       <h4 className="text-sm font-bold text-text-primary">{period.subject_name}</h4>
                     </div>
                     {stuMatches.length > 0 && <Badge variant="approved">Approved OD</Badge>}
-                    {facMatches.length > 0 && (
+                    {staffMatches.length > 0 && (
                       <Badge variant="pending">
-                        {facMatches.length} {facMatches.length === 1 ? 'Student' : 'Students'} on OD
+                        {staffMatches.length} {staffMatches.length === 1 ? 'Student' : 'Students'} on OD
                       </Badge>
                     )}
                   </div>
@@ -444,76 +509,120 @@ export function WeeklyTimetableGrid({
             </div>
           )}
 
-          {modalPeriod && mode === 'faculty' && (
-            <div className="space-y-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="relative flex-1 min-w-[180px]">
-                  <Search className="h-3.5 w-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                  <Input
-                    placeholder="Search student name or roll no..."
-                    value={modalSearch}
-                    onChange={(e) => setModalSearch(e.target.value)}
-                    className="pl-8 h-9 text-xs"
-                  />
-                </div>
-                {modalPeriod.matchingStudents.length > 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      exportRecordsToCsv(
-                        `period_${modalPeriod.period.period_number}_${modalPeriod.dateISO}_od_students.csv`,
-                        modalPeriod.matchingStudents.map((s) => ({
-                          roll_no: s.roll_no ?? '',
-                          student_name: s.student_name ?? '',
-                          class_name: s.class_name ?? '',
-                          pass_id: s.pass_code ?? '',
-                          reason: s.od_reason ?? '',
-                          od_window: `${formatTime12h(s.pass_start_time)} - ${formatTime12h(s.pass_end_time)}`,
-                        })),
-                      )
-                    }
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Export Period List
-                  </Button>
-                )}
-              </div>
+          {modalPeriod && mode !== 'student' && (() => {
+            const q = modalSearch.trim().toLowerCase();
+            const filteredStudents = modalPeriod.matchingStudents.filter((s) => {
+              if (!q) return true;
+              return (
+                s.student_name.toLowerCase().includes(q) ||
+                s.roll_no.toLowerCase().includes(q)
+              );
+            });
+            const exportMeta: PeriodOdExportMeta = {
+              department: modalPeriod.period.department_name || 'Department',
+              year: `Year ${modalPeriod.period.year_of_study}`,
+              semester: semesterLabel,
+              section: modalPeriod.period.section || modalPeriod.period.class_name || '-',
+              subjectName: modalPeriod.period.subject_name || 'Subject',
+              subjectCode: modalPeriod.period.subject_code || '-',
+              facultyName:
+                modalPeriod.period.faculty_name || facultyNameOverride || 'Assigned Faculty',
+              dateLabel: formatDateReadable(modalPeriod.dateISO),
+              periodNumber: modalPeriod.period.period_number,
+              timeSlot: `${formatTime12h(modalPeriod.period.start_time)} – ${formatTime12h(modalPeriod.period.end_time)}`,
+              generatedAt: new Date().toLocaleString('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              }) + ' IST',
+            };
+            const exportRows = filteredStudents.map((s, idx) => ({
+              sno: idx + 1,
+              studentName: s.student_name,
+              rollNo: s.roll_no,
+              eventOrReason: s.event_or_reason,
+              odTiming: `${formatTime12h(s.start_time)} – ${formatTime12h(s.end_time)}`,
+              passId: s.pass_id,
+              status: s.status_label,
+            }));
+            const baseFilename = `period_${modalPeriod.period.period_number}_${modalPeriod.dateISO}_approved_od`;
 
-              {modalPeriod.matchingStudents.length === 0 ? (
-                <p className="text-text-muted py-4 text-center">
-                  No students have an approved OD overlapping this class period.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {modalPeriod.matchingStudents
-                    .filter((s) => {
-                      const q = modalSearch.trim().toLowerCase();
-                      if (!q) return true;
-                      return (
-                        (s.student_name ?? '').toLowerCase().includes(q) ||
-                        (s.roll_no ?? '').toLowerCase().includes(q)
-                      );
-                    })
-                    .map((s) => (
+            return (
+              <div className="space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="relative flex-1 min-w-[180px]">
+                    <Search className="h-3.5 w-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Input
+                      placeholder="Search student name or roll no..."
+                      value={modalSearch}
+                      onChange={(e) => setModalSearch(e.target.value)}
+                      className="pl-8 h-9 text-xs"
+                    />
+                  </div>
+                  {filteredStudents.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={exportBusy}
+                        onClick={async () => {
+                          setExportBusy(true);
+                          try {
+                            await exportPeriodWiseOdExcel(exportMeta, exportRows, `${baseFilename}.xlsx`);
+                          } finally {
+                            setExportBusy(false);
+                          }
+                        }}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download Excel (.xlsx)
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={exportBusy}
+                        onClick={async () => {
+                          setExportBusy(true);
+                          try {
+                            await generatePeriodWiseOdPdf(exportMeta, exportRows, `${baseFilename}.pdf`);
+                          } finally {
+                            setExportBusy(false);
+                          }
+                        }}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download PDF (.pdf)
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {filteredStudents.length === 0 ? (
+                  <p className="text-text-muted py-4 text-center">
+                    No students have an approved OD overlapping this class period.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {filteredStudents.map((s) => (
                       <div
                         key={s.id}
                         className="rounded-xl border border-border-subtle bg-surface-container-low p-3 flex flex-wrap items-center justify-between gap-2"
                       >
                         <div>
                           <p className="font-bold text-text-primary">
-                            {s.student_name} <span className="font-mono text-primary-container">({s.roll_no})</span>
+                            {s.student_name}{' '}
+                            <span className="font-mono text-primary-container">({s.roll_no})</span>
                           </p>
-                          <p className="text-text-muted">{s.od_reason}</p>
+                          <p className="text-text-muted">{s.event_or_reason}</p>
                           <p className="text-[11px] text-text-muted">
-                            Pass: <strong>{s.pass_code}</strong> • Window: {formatTime12h(s.pass_start_time)} –{' '}
-                            {formatTime12h(s.pass_end_time)}
+                            Pass: <strong>{s.pass_id}</strong> • Window: {formatTime12h(s.start_time)} –{' '}
+                            {formatTime12h(s.end_time)}
                           </p>
                         </div>
-                        {s.pass_code && (
+                        {s.pass_id && s.pass_id !== '-' && (
                           <a
-                            href={buildVerificationUrl(s.pass_code)}
+                            href={buildVerificationUrl(s.pass_id)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="rounded-lg bg-[#681B91] text-white px-3 py-1.5 font-bold"
@@ -523,10 +632,11 @@ export function WeeklyTimetableGrid({
                         )}
                       </div>
                     ))}
-                </div>
-              )}
-            </div>
-          )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </div>
