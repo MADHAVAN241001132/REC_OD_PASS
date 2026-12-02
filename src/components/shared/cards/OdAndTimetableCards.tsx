@@ -2,8 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   Calendar,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Download,
   Eye,
@@ -14,6 +12,13 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { StatusBadge, PassValidityBadge } from '@/components/shared/StatusBadge';
 import { RECLogo } from '@/components/shared/RECLogo';
 import { ReviewerTimeline } from '@/components/shared/ReviewerTimeline';
@@ -97,21 +102,29 @@ export function ODApplicationCard({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => setTimelineOpen((v) => !v)}
+            onClick={() => setTimelineOpen(true)}
           >
             <Clock className="h-3.5 w-3.5" />
             <span>Timeline</span>
-            {timelineOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </Button>
         </div>
         <div className="flex flex-wrap items-center gap-2 ml-auto">{actions}</div>
       </div>
 
-      {timelineOpen && (
-        <div className="pt-2">
+      <Dialog open={timelineOpen} onOpenChange={setTimelineOpen}>
+        <DialogContent className="w-[95vw] max-w-5xl max-h-[88vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="truncate pr-8">
+              Approval Flowchart — {od.event_or_activity_name}
+            </DialogTitle>
+            <DialogDescription>
+              {od.student_name ? `${od.student_name} (${od.roll_no || '-'})` : 'OD Application'} •{' '}
+              Tap any stage card to inspect remarks and timestamps.
+            </DialogDescription>
+          </DialogHeader>
           <ReviewerTimeline od={od} />
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

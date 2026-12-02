@@ -17,22 +17,111 @@ export function sanitizeSpreadsheetCell(value: unknown): string {
 }
 
 export const IMPORT_TEMPLATE_COLUMNS: Record<ImportDatasetType, string[]> = {
-  faculty: ['staff_id', 'full_name', 'email', 'department_code', 'designation'],
   students: ['roll_no', 'full_name', 'department_code', 'academic_year', 'year_of_study', 'section', 'email', 'dob_ddmmyyyy'],
+  faculty: ['staff_id', 'full_name', 'email', 'department_code', 'designation'],
+  bulk_users: ['staff_id', 'full_name', 'email', 'department_code', 'designation', 'roles'],
   subjects: ['subject_code', 'subject_name', 'department_code', 'academic_year', 'semester_number', 'year_of_study', 'subject_type'],
   faculty_subject_mapping: ['staff_id', 'subject_code', 'department_code', 'academic_year', 'semester_number', 'year_of_study', 'section', 'student_group'],
   student_subject_mapping: ['roll_no', 'subject_code', 'academic_year', 'semester_number', 'student_group'],
   class_timetable: ['department_code', 'academic_year', 'semester_number', 'year_of_study', 'section', 'day_of_week', 'period_number', 'start_time', 'end_time', 'subject_code', 'staff_id', 'student_group', 'room_code'],
-  bulk_users: ['full_name', 'role', 'email', 'staff_id', 'roll_no', 'department_code', 'academic_year', 'year_of_study', 'section'],
+  class_incharge_assignment: ['staff_id', 'department_code', 'academic_year', 'semester', 'year_of_study', 'section'],
+  mentor_mentee_assignment: ['mentor_staff_id', 'student_roll_no', 'academic_year', 'semester'],
+  ahod_assignment: ['staff_id', 'department_code'],
+  hod_assignment: ['staff_id', 'department_code'],
+  event_head_assignment: ['staff_id', 'event_id'],
+};
+
+export const IMPORT_TEMPLATE_OPTIONAL: Record<ImportDatasetType, string[]> = {
+  students: ['email', 'dob_ddmmyyyy'],
+  faculty: ['designation'],
+  bulk_users: ['designation'],
+  subjects: ['subject_type'],
+  faculty_subject_mapping: ['student_group'],
+  student_subject_mapping: ['student_group'],
+  class_timetable: ['student_group', 'room_code'],
+  class_incharge_assignment: ['academic_year', 'semester'],
+  mentor_mentee_assignment: ['academic_year', 'semester'],
+  ahod_assignment: [],
+  hod_assignment: [],
+  event_head_assignment: [],
+};
+
+const IMPORT_SAMPLE_ROWS: Record<ImportDatasetType, string[][]> = {
+  students: [
+    ['24CS901', 'Aarav Krishnan', 'CSE', '2026-27', '3', 'A', 'aarav.901@rajalakshmi.edu.in', '14052006'],
+    ['24CS902', 'Divya Lakshmi', 'CSE', '2026-27', '3', 'A', 'divya.902@rajalakshmi.edu.in', '22092006'],
+  ],
+  faculty: [
+    ['REC-FAC-901', 'Dr. Ramesh Kumar', 'ramesh.901@rajalakshmi.edu.in', 'CSE', 'Associate Professor'],
+  ],
+  bulk_users: [
+    ['REC-STAFF-901', 'Dr. Kavitha M', 'kavitha.901@rajalakshmi.edu.in', 'CSE', 'Assistant Professor', 'Faculty, Class Incharge, Mentor'],
+    ['REC-STAFF-902', 'Dr. Senthil V', 'senthil.902@rajalakshmi.edu.in', 'CSE', 'Professor', 'AHOD, FAC, MEN'],
+  ],
+  subjects: [
+    ['CS26501', 'Cloud Computing', 'CSE', '2026-27', '5', '3', 'core'],
+  ],
+  faculty_subject_mapping: [
+    ['DEMO-FAC-001', 'CS26501', 'CSE', '2026-27', '5', '3', 'A', 'ALL'],
+  ],
+  student_subject_mapping: [
+    ['DEMO-STU-001', 'CS26501', '2026-27', '5', 'ALL'],
+  ],
+  class_timetable: [
+    ['CSE', '2026-27', '5', '3', 'A', '1', '1', '08:30', '09:20', 'CS26501', 'DEMO-FAC-001', 'ALL', 'CSE-301'],
+    ['CSE', '2026-27', '5', '3', 'A', '1', '2', '09:20', '10:10', 'CS26501', 'DEMO-FAC-001', 'ALL', 'CSE-301'],
+    ['CSE', '2026-27', '5', '3', 'A', '2', '3', '10:25', '11:15', 'CS26501', 'DEMO-FAC-001', 'ALL', 'CSE-301'],
+  ],
+  class_incharge_assignment: [
+    ['DEMO-CI-001', 'CSE', '2026-27', '5', '3', 'A'],
+  ],
+  mentor_mentee_assignment: [
+    ['DEMO-MEN-001', 'DEMO-STU-001', '2026-27', '5'],
+  ],
+  ahod_assignment: [
+    ['DEMO-AHOD-001', 'CSE'],
+  ],
+  hod_assignment: [
+    ['DEMO-HOD-001', 'CSE'],
+  ],
+  event_head_assignment: [
+    ['DEMO-EH-001', 'Symposium 2026'],
+  ],
 };
 
 export async function downloadImportTemplateXlsx(dataset: ImportDatasetType): Promise<void> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Template');
-  ws.addRow(IMPORT_TEMPLATE_COLUMNS[dataset]);
+  const cols = IMPORT_TEMPLATE_COLUMNS[dataset];
+  ws.addRow(cols);
   const headerRow = ws.getRow(1);
   headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF681B91' } };
+
+  for (const sample of IMPORT_SAMPLE_ROWS[dataset] ?? []) {
+    ws.addRow(sample);
+  }
+  ws.columns = cols.map((c) => ({ width: Math.max(18, c.length + 6) }));
+
+  const inst = wb.addWorksheet('Instructions');
+  inst.addRow(['Column', 'Requirement', 'Notes']);
+  inst.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  inst.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF681B91' } };
+  const opt = new Set(IMPORT_TEMPLATE_OPTIONAL[dataset] ?? []);
+  for (const col of cols) {
+    inst.addRow([
+      col,
+      opt.has(col) ? 'Optional' : 'Required',
+      col === 'roles'
+        ? 'Comma-separated roles: Faculty (FAC), Class Incharge (CI), Mentor (MEN), AHOD, HOD, Event Head (EH)'
+        : col === 'student_group'
+          ? 'Defaults to ALL if left blank'
+          : col === 'room_code'
+            ? 'Optional classroom code; checked for time overlaps if provided'
+            : 'See sample row in Template sheet',
+    ]);
+  }
+  inst.columns = [{ width: 24 }, { width: 14 }, { width: 65 }];
 
   const buf = await wb.xlsx.writeBuffer();
   triggerBlobDownload(

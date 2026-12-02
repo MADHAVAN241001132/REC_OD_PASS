@@ -30,6 +30,7 @@ import {
 } from '@/components/shared/cards';
 import {
   IMPORT_TEMPLATE_COLUMNS,
+  IMPORT_TEMPLATE_OPTIONAL,
   downloadImportTemplateXlsx,
   exportRecordsToCsv,
   parseUploadedSpreadsheet,
@@ -38,14 +39,19 @@ import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage } from '@/lib/utils';
 import type { ImportDatasetType } from '@/types/domain';
 
-const DATASETS: Array<{ value: ImportDatasetType; label: string }> = [
-  { value: 'students', label: '1. Student Details (Auto-provisions Auth)' },
-  { value: 'faculty', label: '2. Staff / Faculty Details (Auto-provisions Auth)' },
-  { value: 'bulk_users', label: '3. Bulk Multi-Role User Creation' },
-  { value: 'subjects', label: '4. Subject Details' },
-  { value: 'faculty_subject_mapping', label: '5. Faculty-Subject Mapping' },
-  { value: 'student_subject_mapping', label: '6. Student-Subject Mapping' },
-  { value: 'class_timetable', label: '7. Class Timetable' },
+const DATASETS: Array<{ value: ImportDatasetType; label: string; autoSyncNote: string }> = [
+  { value: 'students', label: '1. Student Details (Auto-provisions Auth)', autoSyncNote: 'Maps students to Department, Active AY/Semester & Class; creates Auth (Rec@2026).' },
+  { value: 'faculty', label: '2. Staff / Faculty Details (Auto-provisions Auth)', autoSyncNote: 'Creates Faculty profile, Staff ID login & Auth without resetting existing passwords.' },
+  { value: 'bulk_users', label: '3. Bulk Multi-Role User Creation', autoSyncNote: 'Supports comma-separated roles/aliases (FAC, CI, MEN, AHOD, HOD, EH) with one Auth account.' },
+  { value: 'subjects', label: '4. Subject Details', autoSyncNote: 'Registers subjects mapped to Department, Year & Active AY/Semester.' },
+  { value: 'faculty_subject_mapping', label: '5. Faculty-Subject Mapping', autoSyncNote: 'Creates Subject Offerings and Faculty-Subject assignments.' },
+  { value: 'student_subject_mapping', label: '6. Student-Subject Mapping', autoSyncNote: 'Enrolls students into matching Subject Offerings.' },
+  { value: 'class_timetable', label: '7. Class Timetable', autoSyncNote: 'Auto-syncs Subject Offerings, Faculty-Subject & Student-Subject mappings; checks faculty/room overlaps.' },
+  { value: 'class_incharge_assignment', label: '8. Class Incharge Assignment', autoSyncNote: 'Grants Class Incharge role & syncs class assignment to Class Incharge dashboard.' },
+  { value: 'mentor_mentee_assignment', label: '9. Mentor-Mentee Assignment', autoSyncNote: 'Grants Mentor role, creates/links Mentor Group & syncs Mentor mentee list.' },
+  { value: 'ahod_assignment', label: '10. AHOD Assignment', autoSyncNote: 'Grants AHOD role & departmental authority for OD routing.' },
+  { value: 'hod_assignment', label: '11. HOD Assignment', autoSyncNote: 'Grants HOD role & departmental digital approval authority.' },
+  { value: 'event_head_assignment', label: '12. Event Head Assignment', autoSyncNote: 'Grants Event Head role & assigns event ownership.' },
 ];
 
 interface PreviewRow {
@@ -60,8 +66,10 @@ interface CommitSummary {
   upload_id: string;
   total: number;
   createdCount: number;
+  updatedCount?: number;
   authCreatedCount: number;
   existingCount: number;
+  skippedCount?: number;
   failedCount: number;
   errors: Array<{ row: number; message: string }>;
   results: Array<{ row: number; status: string; identifier?: string; email?: string; error?: string }>;
@@ -131,13 +139,55 @@ export function BulkImportPage() {
     !activeConfigQuery.isLoading &&
     (!activeConfigQuery.data?.academicYear || !activeConfigQuery.data?.semester);
 
+  const getCompositeDuplicateKey = (ds: ImportDatasetType, r: Record<string, string>): string => {
+    const g = (k: string) => (r[k] ?? '').trim().toUpperCase();
+    switch (ds) {
+      case 'students':
+        return g('roll_no');
+      case 'faculty':
+      case 'bulk_users':
+        return (r.email ?? '').trim().toLowerCase() || g('staff_id');
+      case 'subjects':
+        return [g('department_code'), g('academic_year'), g('semester_number'), g('subject_code')].join('|');
+      case 'faculty_subject_mapping':
+        return [g('staff_id'), g('subject_code'), g('department_code'), g('year_of_study'), g('section'), g('student_group') || 'ALL'].join('|');
+      case 'student_subject_mapping':
+        return [g('roll_no'), g('subject_code'), g('student_group') || 'ALL'].join('|');
+      case 'class_timetable':
+        return [
+          g('department_code'),
+          g('academic_year'),
+          g('semester_number'),
+          g('year_of_study'),
+          g('section') || 'A',
+          g('day_of_week'),
+          g('period_number'),
+          g('student_group') || 'ALL',
+        ].join('|');
+      case 'class_incharge_assignment':
+        return [g('staff_id'), g('department_code'), g('year_of_study'), g('section') || 'A'].join('|');
+      case 'mentor_mentee_assignment':
+        return [g('mentor_staff_id') || g('staff_id'), g('student_roll_no') || g('roll_no')].join('|');
+      case 'ahod_assignment':
+      case 'hod_assignment':
+        return [g('staff_id'), g('department_code')].join('|');
+      case 'event_head_assignment':
+        return [g('staff_id'), g('event_id')].join('|');
+    }
+  };
+
   const validateRow = (
     r: Record<string, string>,
     requiredCols: string[],
     seenIdentifiers: Set<string>,
+    timetableSlots: Array<{ day: string; start: string; end: string; staff: string; room: string; cls: string; group: string }>,
   ): { valid: boolean; error: string; duplicateInFile: boolean } => {
+    const optionalCols = new Set(IMPORT_TEMPLATE_OPTIONAL[dataset] ?? []);
     const missingFields = requiredCols.filter(
-      (c) => !r[c] && c !== 'email' && c !== 'dob_ddmmyyyy',
+      (c) =>
+        !optionalCols.has(c) &&
+        !r[c] &&
+        !(dataset === 'bulk_users' && c === 'roles' && Boolean(r.role)),
     );
     const errs: string[] = [];
     if (missingFields.length > 0) {
@@ -155,14 +205,54 @@ export function BulkImportPage() {
       }
     }
 
-    const key = (r.roll_no || r.staff_id || r.subject_code || r.email || '').trim().toUpperCase();
+    const key = getCompositeDuplicateKey(dataset, r);
     let dup = false;
-    if (key) {
+    if (key && key.replace(/\|/g, '').length > 0) {
       if (seenIdentifiers.has(key)) {
         dup = true;
         errs.push(`Duplicate in file (${key})`);
       } else {
         seenIdentifiers.add(key);
+      }
+    }
+
+    // Intra-file timetable scheduling overlap checks (same staff or room at same day/time in different class)
+    const dayStr = r.day_of_week ?? '';
+    const startStr = r.start_time ?? '';
+    const endStr = r.end_time ?? '';
+    if (dataset === 'class_timetable' && dayStr && startStr && endStr) {
+      if (endStr <= startStr) {
+        errs.push('end_time must be after start_time');
+      } else {
+        const clsKey = `${r.department_code}|${r.year_of_study}|${r.section || 'A'}`.toUpperCase();
+        const grp = (r.student_group || 'ALL').trim().toUpperCase();
+        const staffKey = (r.staff_id || '').trim().toUpperCase();
+        const roomKey = (r.room_code || '').trim().toUpperCase();
+        const hit = timetableSlots.find(
+          (s) =>
+            s.day === dayStr &&
+            startStr < s.end &&
+            endStr > s.start &&
+            (s.cls !== clsKey || s.group !== grp) &&
+            ((staffKey && s.staff === staffKey) || (roomKey && s.room === roomKey)),
+        );
+        if (hit) {
+          errs.push(
+            hit.staff === staffKey
+              ? `Faculty overlap (${staffKey} already scheduled on Day ${dayStr})`
+              : `Room overlap (${roomKey} already booked on Day ${dayStr})`,
+          );
+        } else {
+          timetableSlots.push({
+            day: dayStr,
+            start: startStr,
+            end: endStr,
+            staff: staffKey,
+            room: roomKey,
+            cls: clsKey,
+            group: grp,
+          });
+        }
       }
     }
 
@@ -183,15 +273,22 @@ export function BulkImportPage() {
     try {
       const { headers, rows } = await parseUploadedSpreadsheet(file);
       const requiredCols = IMPORT_TEMPLATE_COLUMNS[dataset];
-      const missing = requiredCols.filter((c) => !headers.includes(c));
+      const optionalCols = new Set(IMPORT_TEMPLATE_OPTIONAL[dataset] ?? []);
+      const missing = requiredCols.filter(
+        (c) =>
+          !optionalCols.has(c) &&
+          !headers.includes(c) &&
+          !(dataset === 'bulk_users' && c === 'roles' && headers.includes('role')),
+      );
       if (missing.length > 0) {
         toast.error(`Missing required columns: ${missing.join(', ')}`);
         return;
       }
 
       const seen = new Set<string>();
+      const ttSlots: Array<{ day: string; start: string; end: string; staff: string; room: string; cls: string; group: string }> = [];
       const built: PreviewRow[] = rows.map((r, idx) => {
-        const check = validateRow(r, requiredCols, seen);
+        const check = validateRow(r, requiredCols, seen, ttSlots);
         return {
           ...r,
           _row_number: idx + 2,
@@ -395,6 +492,11 @@ export function BulkImportPage() {
               </Button>
             </div>
           </div>
+
+          <p className="rounded-lg bg-surface-container-low px-3 py-2 text-xs text-primary">
+            <strong>Auto-Sync:</strong>{' '}
+            {DATASETS.find((d) => d.value === dataset)?.autoSyncNote}
+          </p>
 
           <div className="rounded-xl border-2 border-dashed border-outline-variant bg-surface-container-low p-6 text-center space-y-2">
             <FileSpreadsheet className="h-8 w-8 text-primary-container mx-auto" />
@@ -651,7 +753,7 @@ export function BulkImportPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
               <div className="rounded-lg bg-surface-container-low p-3">
                 <span className="text-text-muted block">Total Processed</span>
                 <span className="text-lg font-extrabold text-text-primary">{commitResult.total}</span>
@@ -662,16 +764,22 @@ export function BulkImportPage() {
                   {commitResult.createdCount}
                 </span>
               </div>
+              <div className="rounded-lg bg-[#E3F2FD] p-3">
+                <span className="text-[#1565C0] block">Updated</span>
+                <span className="text-lg font-extrabold text-[#1565C0]">
+                  {commitResult.updatedCount ?? 0}
+                </span>
+              </div>
               <div className="rounded-lg bg-[#F3E8FA] p-3">
-                <span className="text-[#681B91] block">Auth Accounts Created</span>
+                <span className="text-[#681B91] block">Auth Created</span>
                 <span className="text-lg font-extrabold text-[#681B91]">
                   {commitResult.authCreatedCount}
                 </span>
               </div>
               <div className="rounded-lg bg-[#FFF8E1] p-3">
-                <span className="text-[#B78103] block">Existing / Skipped</span>
+                <span className="text-[#B78103] block">Skipped</span>
                 <span className="text-lg font-extrabold text-[#B78103]">
-                  {commitResult.existingCount}
+                  {commitResult.skippedCount ?? commitResult.existingCount}
                 </span>
               </div>
               <div className="rounded-lg bg-[#FFEBEE] p-3">

@@ -48,7 +48,12 @@ export type ImportDatasetType =
   | 'faculty_subject_mapping'
   | 'student_subject_mapping'
   | 'class_timetable'
-  | 'bulk_users';
+  | 'bulk_users'
+  | 'class_incharge_assignment'
+  | 'mentor_mentee_assignment'
+  | 'ahod_assignment'
+  | 'hod_assignment'
+  | 'event_head_assignment';
 
 export interface UserRoleAssignment {
   role: AppRole;
