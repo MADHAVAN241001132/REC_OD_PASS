@@ -4,11 +4,20 @@ import QRCode from 'qrcode';
 import type { OdPass } from '@/types/domain';
 import { formatDateReadable, formatTime12h } from '@/lib/utils';
 
-export const PUBLIC_APP_URL = (
-  (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined) ||
-  (import.meta.env.VITE_APP_URL as string | undefined) ||
-  'https://rec-od-pass.vercel.app'
-).replace(/\/$/, '');
+const DEFAULT_PRODUCTION_URL = 'https://rec-od-pass.vercel.app';
+
+function resolvePublicAppUrl(): string {
+  const configured = (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.trim();
+  if (
+    configured &&
+    !/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(configured)
+  ) {
+    return configured.replace(/\/$/, '');
+  }
+  return DEFAULT_PRODUCTION_URL;
+}
+
+export const PUBLIC_APP_URL = resolvePublicAppUrl();
 
 export function buildVerificationUrl(passIdOrToken: string): string {
   return `${PUBLIC_APP_URL}/verify/${encodeURIComponent(passIdOrToken.trim())}`;
