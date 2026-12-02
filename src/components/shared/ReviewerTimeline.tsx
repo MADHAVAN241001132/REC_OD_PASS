@@ -280,7 +280,7 @@ export function ReviewerTimeline({ od }: { od: OdApplication }) {
       </div>
 
       {/* Horizontal Left-to-Right Flowchart (all viewports with smooth touch swipe) */}
-      <div className="overflow-x-auto pb-2 snap-x snap-mandatory">
+      <div className="overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar">
         <div className="inline-flex flex-row items-stretch gap-2 min-w-full">
           {stages.map((st, idx) => {
             const isSelected = activeStage.key === st.key;
