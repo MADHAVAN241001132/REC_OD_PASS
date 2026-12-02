@@ -87,7 +87,7 @@ export function ProofDocumentViewer({
         const task = pdfjsLib.getDocument(source);
         loadedDoc = await task.promise;
         if (cancelled) {
-          await loadedDoc.destroy();
+          await loadedDoc.cleanup?.();
           return;
         }
         setPdfDoc(loadedDoc);
@@ -108,7 +108,7 @@ export function ProofDocumentViewer({
     return () => {
       cancelled = true;
       if (loadedDoc) {
-        void loadedDoc.destroy();
+        void loadedDoc.cleanup?.();
       }
     };
   }, [open, isPdf, url, file]);
@@ -138,7 +138,7 @@ export function ProofDocumentViewer({
         canvas.style.height = `${Math.floor(viewport.height)}px`;
 
         context.setTransform(dpr, 0, 0, dpr, 0, 0);
-        renderTask = page.render({ canvasContext: context, viewport });
+        renderTask = page.render({ canvas, canvasContext: context, viewport });
         await renderTask.promise;
 
         if (!cancelled && !viewedNotifiedRef.current) {
