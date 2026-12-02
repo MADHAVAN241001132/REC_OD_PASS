@@ -35,6 +35,7 @@ import { TimetableManagementPage } from '@/features/timetable/TimetableManagemen
 
 import { StudentDashboard } from '@/features/student/StudentDashboard';
 import { ApplyOdPage } from '@/features/student/ApplyOdPage';
+import { StudentEventsPage } from '@/features/student/StudentEventsPage';
 import {
   StudentPassesPage,
   StudentRecordsPage,
@@ -86,7 +87,6 @@ import {
   FacultyClassSummaryPage,
   FacultyDashboard,
   FacultyOdNotificationsPage,
-  FacultyStudentSearchPage,
   FacultyTimetablePage,
   FacultyVerifyPassPage,
 } from '@/features/faculty/FacultyPortal';
@@ -153,6 +153,7 @@ export function App() {
             <Route element={<ProtectedRoute allowedRoles={['student']} />}>
               <Route path="/student/dashboard" element={<StudentDashboard />} />
               <Route path="/student/apply" element={<ApplyOdPage />} />
+              <Route path="/student/events" element={<StudentEventsPage />} />
               <Route path="/student/records" element={<StudentRecordsPage />} />
               <Route path="/student/passes" element={<StudentPassesPage />} />
               <Route path="/student/timetable" element={<StudentTimetablePage />} />
@@ -165,7 +166,7 @@ export function App() {
               <Route path="/faculty/timetable/weekly" element={<FacultyTimetablePage mode="weekly" />} />
               <Route path="/faculty/notifications" element={<FacultyOdNotificationsPage />} />
               <Route path="/faculty/class-summary" element={<FacultyClassSummaryPage />} />
-              <Route path="/faculty/student-search" element={<FacultyStudentSearchPage />} />
+              <Route path="/faculty/student-search" element={<Navigate to="/faculty/class-summary" replace />} />
               <Route path="/faculty/verify" element={<FacultyVerifyPassPage />} />
             </Route>
 

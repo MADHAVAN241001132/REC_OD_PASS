@@ -1,9 +1,7 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
 import { AppShell } from '@/layouts/AppShell';
-import { Button } from '@/components/ui/button';
 import {
   AuditActivityCard,
   CardSkeleton,
@@ -155,72 +153,4 @@ export function AuditLogsPage({ basePath = '/admin' }: { basePath?: '/admin' | '
   );
 }
 
-export function SystemSettingsPage() {
-  const queryClient = useQueryClient();
-  const settingsQuery = useQuery({
-    queryKey: ['system-settings'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase.from('system_settings').select('*').order('key');
-      if (error) throw error;
-      return data ?? [];
-    },
-  });
-
-  const handleToggleBool = async (key: string, current: unknown) => {
-    try {
-      const next = !(current === true || current === 'true');
-      const { error } = await supabase
-        .from('system_settings')
-        .update({ value: next })
-        .eq('key', key);
-      if (error) throw error;
-      toast.success(`Updated ${key}`);
-      await queryClient.invalidateQueries({ queryKey: ['system-settings'] });
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    }
-  };
-
-  return (
-    <AppShell
-      title="System Settings"
-      breadcrumbs={[{ label: 'Admin', to: '/admin/dashboard' }, { label: 'System Settings' }]}
-    >
-      {settingsQuery.isLoading ? (
-        <CardSkeleton count={4} />
-      ) : settingsQuery.isError ? (
-        <ErrorStateCard message={extractErrorMessage(settingsQuery.error)} onRetry={() => settingsQuery.refetch()} />
-      ) : (
-        <ResponsiveCardGrid variant="detail">
-          {(settingsQuery.data ?? []).map((s) => {
-            const isBool = typeof s.value === 'boolean' || s.value === 'true' || s.value === 'false';
-            return (
-              <div
-                key={s.key}
-                className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="font-inter text-xs font-bold uppercase text-primary">{s.key}</h4>
-                  <span className="font-inter text-xs font-bold text-text-primary">
-                    {JSON.stringify(s.value)}
-                  </span>
-                </div>
-                <p className="text-xs text-text-muted">{s.description}</p>
-                {isBool && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => handleToggleBool(s.key, s.value)}
-                  >
-                    Toggle Setting
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </ResponsiveCardGrid>
-      )}
-    </AppShell>
-  );
-}
+export { SystemSettingsPage } from './SystemSettingsPage';

@@ -28,7 +28,8 @@ import {
   TimetablePeriodCard,
 } from '@/components/shared/cards';
 import { QrScannerCard } from '@/features/verification/QrScannerCard';
-import { DAYS_OF_WEEK } from '@/lib/constants';
+import { WeeklyTimetableGrid } from '@/components/shared/WeeklyTimetableGrid';
+import { exportRecordsToCsv } from '@/utils/spreadsheet';
 import {
   fetchFacultyOdNotifications,
   fetchTimetablePeriods,
@@ -165,18 +166,12 @@ export function FacultyDashboard() {
             pendingCount={unreadNotifs.length}
           />
           <FeatureCard
-            title="Class Summary"
-            description="Filter approved OD students by date, period and subject."
+            title="Class Summary & Student Search"
+            description="Search assigned students, filter OD records by date, period and subject, and export reports."
             icon={Users}
             to="/faculty/class-summary"
             count={uniqueStudentsOnOdToday}
             countLabel="today"
-          />
-          <FeatureCard
-            title="Student Search"
-            description="Search student OD records and verify digital passes."
-            icon={Search}
-            to="/faculty/student-search"
           />
           <FeatureCard
             title="Scan QR / Verify Pass"
@@ -227,7 +222,6 @@ export function FacultyDashboard() {
 export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
   const { user } = useAuth();
   const { dayOfWeek, timeStr } = getISTParts();
-  const [selectedDay, setSelectedDay] = useState(dayOfWeek <= 6 ? dayOfWeek : 1);
   const nowMinutes = toMinutes(timeStr);
 
   const facQuery = useFacultyProfile(user?.id);
@@ -237,7 +231,13 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
     queryFn: () => fetchTimetablePeriods({ facultyId: facQuery.data!.id }),
   });
 
-  const targetDay = mode === 'today' ? (dayOfWeek <= 6 ? dayOfWeek : 1) : selectedDay;
+  const notifsQuery = useQuery({
+    queryKey: ['faculty-od-notifications', user?.id],
+    enabled: Boolean(user?.id && isSupabaseConfigured),
+    queryFn: fetchFacultyOdNotifications,
+  });
+
+  const targetDay = dayOfWeek <= 6 ? dayOfWeek : 1;
   const periods = (ttQuery.data ?? []).filter((p) => p.day_of_week === targetDay);
 
   return (
@@ -246,25 +246,16 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
       breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Timetable' }]}
     >
       <div className="space-y-4">
-        {mode === 'weekly' && (
-          <div className="flex flex-wrap gap-2">
-            {DAYS_OF_WEEK.map((d) => (
-              <Button
-                key={d.value}
-                size="sm"
-                variant={selectedDay === d.value ? 'default' : 'outline'}
-                onClick={() => setSelectedDay(d.value)}
-              >
-                {d.label}
-              </Button>
-            ))}
-          </div>
-        )}
-
         {ttQuery.isLoading ? (
           <CardSkeleton count={4} />
+        ) : mode === 'weekly' ? (
+          <WeeklyTimetableGrid
+            mode="faculty"
+            periods={ttQuery.data ?? []}
+            facultyNotifications={notifsQuery.data ?? []}
+          />
         ) : periods.length === 0 ? (
-          <EmptyStateCard title="No classes scheduled" description="No published timetable periods found for this day." />
+          <EmptyStateCard title="No classes scheduled" description="No published timetable periods found for today." />
         ) : (
           <ResponsiveCardGrid variant="detail">
             {periods.map((p) => (
@@ -272,7 +263,6 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
                 key={p.id}
                 period={p}
                 isCurrent={
-                  targetDay === dayOfWeek &&
                   nowMinutes >= toMinutes(p.start_time) &&
                   nowMinutes <= toMinutes(p.end_time)
                 }
@@ -401,6 +391,7 @@ export function FacultyClassSummaryPage() {
   const { dateStr: todayIST } = getISTParts();
   const [date, setDate] = useState(todayIST);
   const [periodNum, setPeriodNum] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
 
   const summaryQuery = useQuery({
     queryKey: ['faculty-class-summary', date, periodNum],
@@ -432,19 +423,37 @@ export function FacultyClassSummaryPage() {
     },
   });
 
+  const filteredRows = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    return (summaryQuery.data ?? []).filter(
+      (r) =>
+        !q ||
+        r.student_name.toLowerCase().includes(q) ||
+        r.roll_no.toLowerCase().includes(q) ||
+        r.subject_code.toLowerCase().includes(q) ||
+        r.pass_id.toLowerCase().includes(q),
+    );
+  }, [summaryQuery.data, studentSearch]);
+
   const uniqueStudents = useMemo(
-    () => new Set((summaryQuery.data ?? []).map((r) => r.student_id)).size,
-    [summaryQuery.data],
+    () => new Set(filteredRows.map((r) => r.student_id)).size,
+    [filteredRows],
   );
 
   return (
     <AppShell
-      title="Faculty Class Summary"
+      title="Class Summary & Student Search"
       breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Class Summary' }]}
     >
       <div className="space-y-4">
         <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
+            <Input
+              placeholder="Search student, roll no, subject, pass ID..."
+              value={studentSearch}
+              onChange={(e) => setStudentSearch(e.target.value)}
+              className="w-60 h-11"
+            />
             <Input
               type="date"
               value={date}
@@ -465,21 +474,46 @@ export function FacultyClassSummaryPage() {
               ))}
             </select>
           </div>
-          <Badge variant="lavender">
-            {uniqueStudents} Unique Student(s) on HOD-Approved OD
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="lavender">
+              {uniqueStudents} Unique Student(s) on HOD-Approved OD
+            </Badge>
+            {filteredRows.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  exportRecordsToCsv(
+                    `faculty_class_summary_${date}.csv`,
+                    filteredRows.map((r) => ({
+                      roll_no: r.roll_no,
+                      student_name: r.student_name,
+                      class_name: r.class_name,
+                      period: r.period_number,
+                      subject: `${r.subject_code} ${r.subject_name}`,
+                      pass_id: r.pass_id,
+                      validity: r.validity,
+                    })),
+                  )
+                }
+              >
+                Export CSV
+              </Button>
+            )}
+          </div>
         </div>
 
         {summaryQuery.isLoading ? (
           <CardSkeleton count={4} />
-        ) : (summaryQuery.data ?? []).length === 0 ? (
+        ) : filteredRows.length === 0 ? (
           <EmptyStateCard
             title="No students on OD for selected date/period"
             description="Only HOD-approved ODs overlapping your assigned teaching periods are shown."
           />
         ) : (
           <ResponsiveCardGrid variant="detail">
-            {(summaryQuery.data ?? []).map((row) => (
+            {filteredRows.map((row) => (
               <div
                 key={row.faculty_od_notification_id}
                 className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-2"

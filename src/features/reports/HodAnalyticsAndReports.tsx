@@ -1,5 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import {
+  AdvancedFilters,
+  EMPTY_FILTERS,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
 import {
   Bar,
   BarChart,
@@ -166,13 +171,32 @@ export function HodAnalyticsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/
 }
 
 export function HodReportsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/admin' }) {
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const odQuery = useQuery({
     queryKey: ['reports-ods'],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications(),
   });
 
-  const rows = odQuery.data ?? [];
+  const rows = useMemo(() => {
+    return (odQuery.data ?? []).filter((r) => {
+      if (filters.department && r.department_name !== filters.department) return false;
+      if (filters.odType && r.od_type !== filters.odType) return false;
+      if (filters.statuses.length > 0 && !filters.statuses.includes(r.status)) return false;
+      if (filters.fromDate && r.end_date < filters.fromDate) return false;
+      if (filters.toDate && r.start_date > filters.toDate) return false;
+      const q = filters.search.trim().toLowerCase();
+      if (
+        q &&
+        !`${r.student_name} ${r.roll_no} ${r.event_or_activity_name} ${r.reason}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [odQuery.data, filters]);
   const flatRows = rows.map((r) => ({
     Roll_No: r.roll_no || '-',
     Student_Name: r.student_name || '-',
@@ -196,6 +220,12 @@ export function HodReportsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/ad
         { label: 'Reports' },
       ]}
     >
+      <div className="space-y-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={rows.length}
+        />
       <ResponsiveCardGrid variant="detail">
         <ReportCard
           title="Complete OD Applications Dossier"
@@ -248,6 +278,7 @@ export function HodReportsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/ad
           }
         />
       </ResponsiveCardGrid>
+      </div>
     </AppShell>
   );
 }

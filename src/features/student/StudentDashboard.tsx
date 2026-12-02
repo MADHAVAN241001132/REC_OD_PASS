@@ -296,6 +296,12 @@ export function StudentDashboard() {
               countLabel="upcoming"
             />
             <FeatureCard
+              title="Available Events"
+              description="Browse published college events and register for consolidated Event OD."
+              icon={Calendar}
+              to="/student/events"
+            />
+            <FeatureCard
               title="My Timetable"
               description="Daily and weekly schedule with OD-exempted periods."
               icon={Calendar}

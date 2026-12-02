@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { StatusBadge, PassValidityBadge } from '@/components/shared/StatusBadge';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { ReviewerTimeline } from '@/components/shared/ReviewerTimeline';
 import { computePassValidity } from '@/utils/passValidity';
 import { buildVerificationUrl } from '@/utils/pdfPass';
 import { formatDateReadable, formatTime12h, cn } from '@/lib/utils';
@@ -97,6 +98,9 @@ export function ApprovalRequestCard({
   mode,
   proofViewed,
   hasActiveSignature,
+  selectable = false,
+  selected = false,
+  onSelectChange,
   onViewProof,
   onApprove,
   onReject,
@@ -106,12 +110,24 @@ export function ApprovalRequestCard({
   mode: 'class_incharge' | 'mentor' | 'event_head' | 'ahod' | 'hod';
   proofViewed?: boolean;
   hasActiveSignature?: boolean;
+  selectable?: boolean;
+  selected?: boolean;
+  onSelectChange?: (checked: boolean) => void;
   onViewProof?: () => void;
   onApprove: () => void;
   onReject: () => void;
   busy?: boolean;
 }) {
-  const canHodFinalApprove = mode === 'hod' ? Boolean(proofViewed && hasActiveSignature) : true;
+  const hasProofAttachment = Boolean(
+    od.attachments?.some(
+      (a) =>
+        a.is_current &&
+        (a.attachment_kind === 'supporting_proof' || a.attachment_kind === 'event_document'),
+    ),
+  );
+  const proofRequirementMet = !hasProofAttachment || Boolean(proofViewed);
+  const canAct = proofRequirementMet && (mode === 'hod' ? Boolean(hasActiveSignature) : true);
+  const canReject = proofRequirementMet;
   const approveLabel =
     mode === 'hod'
       ? 'Sign & Approve'
@@ -124,15 +140,29 @@ export function ApprovalRequestCard({
       <div className="h-1 bg-gradient-to-r from-primary-container via-rec-gold to-primary-container" />
       <div className="p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h4 className="text-base font-bold text-text-primary">{od.student_name}</h4>
-              <Badge variant="lavender">{od.roll_no}</Badge>
-              <Badge variant="muted">{od.od_type.toUpperCase()}</Badge>
+          <div className="flex items-start gap-2.5 min-w-0">
+            {selectable && onSelectChange && (
+              <input
+                type="checkbox"
+                checked={selected}
+                onChange={(e) => onSelectChange(e.target.checked)}
+                aria-label={`Select OD for ${od.student_name}`}
+                className="h-4 w-4 mt-1 accent-[#681B91] shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="text-base font-bold text-text-primary">{od.student_name}</h4>
+                <Badge variant="lavender">{od.roll_no}</Badge>
+                <Badge variant="muted">{od.od_type.toUpperCase()}</Badge>
+                <Badge variant={od.application_category === 'retrospective' ? 'gold' : 'lavender'}>
+                  {od.application_category === 'retrospective' ? 'RETROSPECTIVE' : 'ADVANCE'}
+                </Badge>
+              </div>
+              <p className="text-xs text-text-muted mt-0.5">
+                {od.department_name} {od.class_name ? `• ${od.class_name}` : ''}
+              </p>
             </div>
-            <p className="text-xs text-text-muted mt-0.5">
-              {od.department_name} {od.class_name ? `• ${od.class_name}` : ''}
-            </p>
           </div>
           <StatusBadge status={od.status} />
         </div>
@@ -156,22 +186,26 @@ export function ApprovalRequestCard({
           </div>
         </div>
 
-        {/* HOD Precondition Indicators (Proof + Digital Signature) */}
-        {mode === 'hod' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-            <div
-              className={cn(
-                'flex items-center justify-between rounded-lg px-3 py-2 border',
-                proofViewed
-                  ? 'bg-[#E8F5E9] border-[#C8E6C9] text-[#1E7E34]'
-                  : 'bg-[#FFF8E1] border-[#FFE082] text-[#B78103]',
-              )}
-            >
-              <span className="font-semibold">
-                {proofViewed ? 'Supporting Proof Viewed' : 'Proof Review Required'}
-              </span>
-              {proofViewed ? <CheckCircle2 className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </div>
+        {/* Mandatory Proof Review & HOD Signature Indicators */}
+        <div className={cn('grid gap-2 text-xs', mode === 'hod' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1')}>
+          <div
+            className={cn(
+              'flex items-center justify-between rounded-lg px-3 py-2 border',
+              proofRequirementMet
+                ? 'bg-[#E8F5E9] border-[#C8E6C9] text-[#1E7E34]'
+                : 'bg-[#FFF8E1] border-[#FFE082] text-[#B78103]',
+            )}
+          >
+            <span className="font-semibold">
+              {!hasProofAttachment
+                ? 'No Supporting Proof Attached'
+                : proofViewed
+                  ? 'Supporting Proof Reviewed'
+                  : 'Open & review supporting proof before approving or rejecting'}
+            </span>
+            {proofRequirementMet ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+          </div>
+          {mode === 'hod' && (
             <div
               className={cn(
                 'flex items-center justify-between rounded-lg px-3 py-2 border',
@@ -183,10 +217,10 @@ export function ApprovalRequestCard({
               <span className="font-semibold">
                 {hasActiveSignature ? 'HOD Digital Signature Active' : 'Configure HOD Signature First'}
               </span>
-              <FileCheck2 className="h-4 w-4" />
+              <FileCheck2 className="h-4 w-4 shrink-0" />
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-surface-container">
           {onViewProof && (
@@ -200,7 +234,7 @@ export function ApprovalRequestCard({
             </Button>
           )}
           <div className="flex items-center gap-2 ml-auto">
-            <Button variant="destructive" size="sm" onClick={onReject} disabled={busy}>
+            <Button variant="destructive" size="sm" onClick={onReject} disabled={busy || !canReject}>
               <XCircle className="h-4 w-4" />
               Reject
             </Button>
@@ -208,7 +242,7 @@ export function ApprovalRequestCard({
               variant="default"
               size="sm"
               onClick={onApprove}
-              disabled={busy || !canHodFinalApprove}
+              disabled={busy || !canAct}
             >
               <CheckCircle2 className="h-4 w-4" />
               {approveLabel}
@@ -240,7 +274,7 @@ export function DigitalPassCard({
     endTime: pass.end_time,
     isRevoked: pass.is_revoked,
   });
-  const verifyUrl = buildVerificationUrl(pass.verification_token);
+  const verifyUrl = buildVerificationUrl(pass.pass_id || pass.verification_token);
 
   return (
     <div className="rounded-xl border border-border-subtle bg-surface-white shadow-rec-pass overflow-hidden">
@@ -429,104 +463,5 @@ export function TimetablePeriodCard({
 }
 
 export function ApprovalTimelineCard({ od }: { od: OdApplication }) {
-  const isRetro = od.application_category === 'retrospective';
-
-  const stages = isRetro
-    ? [
-        { label: 'Submitted', done: true, actorAt: od.created_at },
-        {
-          label: 'Event Head Attendance',
-          done: Boolean(od.event_head_verified_at) || ['pending_ahod', 'pending_hod', 'hod_approved'].includes(od.status),
-          active: od.status === 'pending_event_head',
-          actorAt: od.event_head_verified_at,
-        },
-        {
-          label: 'AHOD Review',
-          done: Boolean(od.ahod_approved_at) || ['pending_hod', 'hod_approved'].includes(od.status),
-          active: od.status === 'pending_ahod',
-          actorAt: od.ahod_approved_at,
-        },
-        {
-          label: 'HOD Digital Signature',
-          done: od.status === 'hod_approved',
-          active: od.status === 'pending_hod',
-          actorAt: od.hod_approved_at,
-        },
-        {
-          label: 'Retrospective Pass',
-          done: od.status === 'hod_approved' && Boolean(od.pass),
-          active: false,
-          actorAt: od.pass?.approved_at,
-        },
-      ]
-    : [
-        { label: 'Submitted', done: true, actorAt: od.created_at },
-        {
-          label: 'Class Incharge',
-          done:
-            Boolean(od.class_incharge_approved_at) ||
-            ['pending_mentor', 'pending_ahod', 'pending_hod', 'hod_approved'].includes(od.status),
-          active: od.status === 'pending_class_incharge',
-          actorAt: od.class_incharge_approved_at,
-        },
-        {
-          label: 'Mentor',
-          done:
-            Boolean(od.mentor_approved_at) ||
-            ['pending_ahod', 'pending_hod', 'hod_approved'].includes(od.status),
-          active: od.status === 'pending_mentor',
-          actorAt: od.mentor_approved_at,
-        },
-        {
-          label: 'AHOD Review',
-          done: Boolean(od.ahod_approved_at) || ['pending_hod', 'hod_approved'].includes(od.status),
-          active: od.status === 'pending_ahod',
-          actorAt: od.ahod_approved_at,
-        },
-        {
-          label: 'HOD Digital Signature',
-          done: od.status === 'hod_approved',
-          active: od.status === 'pending_hod',
-          actorAt: od.hod_approved_at,
-        },
-        {
-          label: 'Digital Pass Issued',
-          done: od.status === 'hod_approved' && Boolean(od.pass),
-          active: false,
-          actorAt: od.pass?.approved_at,
-        },
-      ];
-
-  return (
-    <div className="rounded-xl border border-border-subtle bg-surface-white p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <h4 className="text-xs font-extrabold uppercase tracking-wider text-primary">
-          {isRetro ? 'Retrospective OD Workflow (5 Stages)' : 'Advance OD Workflow (6 Stages)'}
-        </h4>
-        <StatusBadge status={od.status} />
-      </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-        {stages.map((st, idx) => (
-          <div
-            key={st.label}
-            className={cn(
-              'rounded-lg border p-2.5 text-xs',
-              st.done
-                ? 'bg-[#E8F5E9] border-[#C8E6C9] text-[#1E7E34]'
-                : st.active
-                  ? 'bg-[#F3E8FA] border-[#681B91] text-[#681B91]'
-                  : 'bg-surface-container-low border-border-subtle text-text-muted',
-            )}
-          >
-            <div className="font-bold">
-              {idx + 1}. {st.label}
-            </div>
-            <div className="text-[10px] mt-0.5">
-              {st.done ? 'Completed' : st.active ? 'In Progress' : 'Pending'}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  return <ReviewerTimeline od={od} />;
 }

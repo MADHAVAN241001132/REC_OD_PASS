@@ -21,19 +21,19 @@ import {
   ErrorStateCard,
   ODApplicationCard,
   ResponsiveCardGrid,
-  TimetablePeriodCard,
 } from '@/components/shared/cards';
 import {
   AdvancedFilters,
   EMPTY_FILTERS,
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
-import { DAYS_OF_WEEK, MAX_REAPPLY_ATTEMPTS } from '@/lib/constants';
+import { MAX_REAPPLY_ATTEMPTS } from '@/lib/constants';
+import { WeeklyTimetableGrid } from '@/components/shared/WeeklyTimetableGrid';
 import { fetchOdApplications, fetchTimetablePeriods } from '@/services/passproofService';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { generateDigitalPassPdf } from '@/utils/pdfPass';
 import { computePassValidity } from '@/utils/passValidity';
-import { extractErrorMessage, getISTParts, toMinutes } from '@/lib/utils';
+import { extractErrorMessage } from '@/lib/utils';
 import type { OdApplication, OdPass, OdStatus } from '@/types/domain';
 
 export function StudentRecordsPage() {
@@ -305,9 +305,6 @@ export function StudentPassesPage() {
 
 export function StudentTimetablePage() {
   const { user } = useAuth();
-  const { dayOfWeek, timeStr } = getISTParts();
-  const [selectedDay, setSelectedDay] = useState(dayOfWeek <= 6 ? dayOfWeek : 1);
-  const nowMinutes = toMinutes(timeStr);
 
   const studentQuery = useQuery({
     queryKey: ['student-me', user?.id],
@@ -329,52 +326,35 @@ export function StudentTimetablePage() {
     queryFn: () => fetchTimetablePeriods({ classId: studentQuery.data!.class_id! }),
   });
 
-  const dayPeriods = (ttQuery.data ?? []).filter((p) => p.day_of_week === selectedDay);
+  const odQuery = useQuery({
+    queryKey: ['student-ods', studentQuery.data?.id],
+    enabled: Boolean(studentQuery.data?.id && isSupabaseConfigured),
+    queryFn: () => fetchOdApplications({ studentId: studentQuery.data!.id }),
+  });
+
+  const approvedPasses = (odQuery.data ?? [])
+    .filter((o) => o.status === 'hod_approved' && o.pass)
+    .map((o) => o.pass!);
 
   return (
     <AppShell
       title="My Class Timetable"
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My Timetable' }]}
     >
-      <div className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          {DAYS_OF_WEEK.map((d) => (
-            <Button
-              key={d.value}
-              size="sm"
-              variant={selectedDay === d.value ? 'default' : 'outline'}
-              onClick={() => setSelectedDay(d.value)}
-            >
-              {d.label}
-            </Button>
-          ))}
-        </div>
-
-        {ttQuery.isLoading ? (
-          <CardSkeleton count={4} />
-        ) : dayPeriods.length === 0 ? (
-          <EmptyStateCard
-            title="No timetable periods for this day"
-            description="Ask your Class Admin or System Administrator to publish your class timetable."
-          />
-        ) : (
-          <ResponsiveCardGrid variant="detail">
-            {dayPeriods.map((period) => {
-              const isCurrent =
-                selectedDay === dayOfWeek &&
-                nowMinutes >= toMinutes(period.start_time) &&
-                nowMinutes <= toMinutes(period.end_time);
-              return (
-                <TimetablePeriodCard
-                  key={period.id}
-                  period={period}
-                  isCurrent={isCurrent}
-                />
-              );
-            })}
-          </ResponsiveCardGrid>
-        )}
-      </div>
+      {ttQuery.isLoading ? (
+        <CardSkeleton count={4} />
+      ) : (ttQuery.data ?? []).length === 0 ? (
+        <EmptyStateCard
+          title="No timetable periods published"
+          description="Ask your Class Incharge or System Administrator to publish your class timetable."
+        />
+      ) : (
+        <WeeklyTimetableGrid
+          mode="student"
+          periods={ttQuery.data ?? []}
+          studentPasses={approvedPasses}
+        />
+      )}
     </AppShell>
   );
 }

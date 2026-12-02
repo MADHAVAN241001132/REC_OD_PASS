@@ -157,8 +157,8 @@ export function UserManagementPage() {
 
   const onCreateSubmit = async (values: CreateUserValues) => {
     try {
-      const { data, error } = await supabase.functions.invoke('admin-create-user', {
-        body: values,
+      const { data, error } = await supabase.rpc('admin_create_user_rpc', {
+        p_payload: values,
       });
       if (error) throw error;
       const result = data as { email: string; temporary_password?: string; error?: string };

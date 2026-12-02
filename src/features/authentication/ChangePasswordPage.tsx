@@ -8,19 +8,25 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { ROLE_HOME_ROUTES } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PasswordInput } from '@/components/shared/PasswordInput';
 import { extractErrorMessage } from '@/lib/utils';
 
 const schema = z
   .object({
+    currentPassword: z.string().min(1, 'Enter your current or temporary password'),
     newPassword: z
       .string()
       .min(8, 'Password must be at least 8 characters')
       .regex(/[A-Z]/, 'Include at least one uppercase letter')
       .regex(/[a-z]/, 'Include at least one lowercase letter')
-      .regex(/[0-9]/, 'Include at least one number'),
+      .regex(/[0-9]/, 'Include at least one number')
+      .refine((v) => v !== 'Rec@2026', 'Temporary password Rec@2026 cannot be reused as your new password'),
     confirmPassword: z.string(),
+  })
+  .refine((v) => v.newPassword !== v.currentPassword, {
+    path: ['newPassword'],
+    message: 'New password must differ from current password',
   })
   .refine((v) => v.newPassword === v.confirmPassword, {
     path: ['confirmPassword'],
@@ -49,7 +55,7 @@ export function ChangePasswordPage() {
       if (user) {
         await supabase
           .from('profiles')
-          .update({ must_change_password: false })
+          .update({ must_change_password: false, activated_at: new Date().toISOString() })
           .eq('id', user.id);
 
         await supabase
@@ -88,8 +94,16 @@ export function ChangePasswordPage() {
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
+            <Label htmlFor="current-pw">Current / Temporary Password</Label>
+            <PasswordInput id="current-pw" {...register('currentPassword')} />
+            {errors.currentPassword && (
+              <p className="text-xs text-status-rejected">{errors.currentPassword.message}</p>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
             <Label htmlFor="new-pw">New Password</Label>
-            <Input id="new-pw" type="password" {...register('newPassword')} />
+            <PasswordInput id="new-pw" {...register('newPassword')} />
             {errors.newPassword && (
               <p className="text-xs text-status-rejected">{errors.newPassword.message}</p>
             )}
@@ -97,7 +111,7 @@ export function ChangePasswordPage() {
 
           <div className="space-y-1.5">
             <Label htmlFor="confirm-pw">Confirm Password</Label>
-            <Input id="confirm-pw" type="password" {...register('confirmPassword')} />
+            <PasswordInput id="confirm-pw" {...register('confirmPassword')} />
             {errors.confirmPassword && (
               <p className="text-xs text-status-rejected">{errors.confirmPassword.message}</p>
             )}

@@ -1,11 +1,28 @@
-import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, Download, FileSpreadsheet, Upload, XCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  RefreshCw,
+  Search,
+  Upload,
+  Users,
+  XCircle,
+} from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   EmptyStateCard,
   ImportHistoryCard,
@@ -22,14 +39,35 @@ import { extractErrorMessage } from '@/lib/utils';
 import type { ImportDatasetType } from '@/types/domain';
 
 const DATASETS: Array<{ value: ImportDatasetType; label: string }> = [
-  { value: 'faculty', label: '1. Faculty Details' },
-  { value: 'students', label: '2. Student Details' },
-  { value: 'subjects', label: '3. Subject Details' },
-  { value: 'faculty_subject_mapping', label: '4. Faculty-Subject Mapping' },
-  { value: 'student_subject_mapping', label: '5. Student-Subject Mapping' },
-  { value: 'class_timetable', label: '6. Class Timetable' },
-  { value: 'bulk_users', label: '7. Bulk User Creation' },
+  { value: 'students', label: '1. Student Details (Auto-provisions Auth)' },
+  { value: 'faculty', label: '2. Staff / Faculty Details (Auto-provisions Auth)' },
+  { value: 'bulk_users', label: '3. Bulk Multi-Role User Creation' },
+  { value: 'subjects', label: '4. Subject Details' },
+  { value: 'faculty_subject_mapping', label: '5. Faculty-Subject Mapping' },
+  { value: 'student_subject_mapping', label: '6. Student-Subject Mapping' },
+  { value: 'class_timetable', label: '7. Class Timetable' },
 ];
+
+interface PreviewRow {
+  _row_number: number;
+  _valid: boolean;
+  _error: string;
+  _duplicateInFile: boolean;
+  [key: string]: string | number | boolean;
+}
+
+interface CommitSummary {
+  upload_id: string;
+  total: number;
+  createdCount: number;
+  authCreatedCount: number;
+  existingCount: number;
+  failedCount: number;
+  errors: Array<{ row: number; message: string }>;
+  results: Array<{ row: number; status: string; identifier?: string; email?: string; error?: string }>;
+}
+
+const PAGE_SIZE = 20;
 
 export function BulkImportPage() {
   const [searchParams] = useSearchParams();
@@ -37,11 +75,17 @@ export function BulkImportPage() {
   const initialDs = (searchParams.get('dataset') as ImportDatasetType) || 'students';
 
   const [dataset, setDataset] = useState<ImportDatasetType>(initialDs);
-  const [duplicateMode, setDuplicateMode] = useState<'reject' | 'skip' | 'update_authorized'>('reject');
+  const [duplicateMode, setDuplicateMode] = useState<'reject' | 'skip' | 'update_authorized'>('skip');
   const [fileName, setFileName] = useState('');
-  const [previewRows, setPreviewRows] = useState<Array<Record<string, string>>>([]);
-  const [rowErrors, setRowErrors] = useState<Array<{ row: number; message: string }>>([]);
+  const [previewRows, setPreviewRows] = useState<PreviewRow[]>([]);
+  const [columns, setColumns] = useState<string[]>([]);
+  const [selectedRows, setSelectedRows] = useState<Record<number, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'valid' | 'invalid' | 'duplicate'>('all');
+  const [page, setPage] = useState(1);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [commitResult, setCommitResult] = useState<CommitSummary | null>(null);
 
   const historyQuery = useQuery({
     queryKey: ['academic-upload-history'],
@@ -56,6 +100,48 @@ export function BulkImportPage() {
       return data ?? [];
     },
   });
+
+  const validateRow = (
+    r: Record<string, string>,
+    requiredCols: string[],
+    seenIdentifiers: Set<string>,
+  ): { valid: boolean; error: string; duplicateInFile: boolean } => {
+    const missingFields = requiredCols.filter(
+      (c) => !r[c] && c !== 'email' && c !== 'dob_ddmmyyyy',
+    );
+    const errs: string[] = [];
+    if (missingFields.length > 0) {
+      errs.push(`Missing: ${missingFields.join(', ')}`);
+    }
+    if (r.email && !String(r.email).includes('@')) {
+      errs.push('Invalid email');
+    }
+    const phoneRaw = r.phone_number || r.mobile || '';
+    if (phoneRaw) {
+      const digits = phoneRaw.replace(/\D/g, '');
+      const clean10 = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+      if (clean10.length !== 10) {
+        errs.push('Mobile must be 10 digits');
+      }
+    }
+
+    const key = (r.roll_no || r.staff_id || r.subject_code || r.email || '').trim().toUpperCase();
+    let dup = false;
+    if (key) {
+      if (seenIdentifiers.has(key)) {
+        dup = true;
+        errs.push(`Duplicate in file (${key})`);
+      } else {
+        seenIdentifiers.add(key);
+      }
+    }
+
+    return {
+      valid: errs.length === 0,
+      error: errs.join('; '),
+      duplicateInFile: dup,
+    };
+  };
 
   const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
@@ -73,57 +159,121 @@ export function BulkImportPage() {
         return;
       }
 
-      const errs: Array<{ row: number; message: string }> = [];
-      rows.forEach((r, idx) => {
-        const missingFields = requiredCols.filter((c) => !r[c] && c !== 'email' && c !== 'dob_ddmmyyyy');
-        if (missingFields.length > 0) {
-          errs.push({
-            row: idx + 2,
-            message: `Missing required values: ${missingFields.join(', ')}`,
-          });
-        }
+      const seen = new Set<string>();
+      const built: PreviewRow[] = rows.map((r, idx) => {
+        const check = validateRow(r, requiredCols, seen);
+        return {
+          ...r,
+          _row_number: idx + 2,
+          _valid: check.valid,
+          _error: check.error,
+          _duplicateInFile: check.duplicateInFile,
+        };
+      });
+
+      const initSel: Record<number, boolean> = {};
+      built.forEach((row) => {
+        if (row._valid) initSel[row._row_number] = true;
       });
 
       setFileName(file.name);
-      setPreviewRows(rows);
-      setRowErrors(errs);
-      toast.success(`Parsed ${rows.length} rows (${rows.length - errs.length} valid, ${errs.length} invalid).`);
+      setColumns(headers);
+      setPreviewRows(built);
+      setSelectedRows(initSel);
+      setCommitResult(null);
+      setPage(1);
+      const validCnt = built.filter((b) => b._valid).length;
+      toast.success(
+        `Parsed ${built.length} rows (${validCnt} valid, ${built.length - validCnt} invalid). Preview before committing.`,
+      );
     } catch (err) {
       toast.error(extractErrorMessage(err));
     }
   };
 
-  const handleCommit = async () => {
-    if (previewRows.length === 0) return;
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return previewRows.filter((row) => {
+      if (statusFilter === 'valid' && !row._valid) return false;
+      if (statusFilter === 'invalid' && row._valid) return false;
+      if (statusFilter === 'duplicate' && !row._duplicateInFile) return false;
+      if (!q) return true;
+      return columns.some((c) => String(row[c] ?? '').toLowerCase().includes(q));
+    });
+  }, [previewRows, statusFilter, searchQuery, columns]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const pagedRows = filteredRows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  const selectedValidRows = useMemo(
+    () => previewRows.filter((r) => selectedRows[r._row_number] && r._valid),
+    [previewRows, selectedRows],
+  );
+
+  const validCount = useMemo(() => previewRows.filter((r) => r._valid).length, [previewRows]);
+  const invalidCount = previewRows.length - validCount;
+  const dupCount = useMemo(() => previewRows.filter((r) => r._duplicateInFile).length, [previewRows]);
+
+  const executeCommit = async (rowsToCommit: PreviewRow[]) => {
+    if (rowsToCommit.length === 0) return;
     setCommitting(true);
+    setConfirmOpen(false);
     try {
-      const payloadStr = JSON.stringify({ dataset, fileName, rows: previewRows });
+      const cleanPayload = rowsToCommit.map((r) => {
+        const obj: Record<string, string | number> = { _row_number: r._row_number };
+        for (const c of columns) {
+          obj[c] = String(r[c] ?? '');
+        }
+        return obj;
+      });
+      const payloadStr = JSON.stringify({
+        dataset,
+        fileName,
+        duplicateMode,
+        rows: cleanPayload,
+        ts: Date.now(),
+      });
       const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payloadStr));
       const sha256 = Array.from(new Uint8Array(hashBuf), (b) => b.toString(16).padStart(2, '0')).join('');
-      const idempotencyKey = `${dataset}:${sha256.slice(0, 24)}`;
+      const idempotencyKey = `${dataset}:${sha256.slice(0, 28)}`;
 
-      const { data, error } = await supabase.functions.invoke('admin-bulk-import', {
-        body: {
-          dataset_type: dataset,
-          file_name: fileName,
-          file_sha256: sha256,
-          idempotency_key: idempotencyKey,
-          duplicate_mode: duplicateMode,
-          rows: previewRows,
-        },
+      const { data, error } = await supabase.rpc('admin_bulk_import_commit', {
+        p_dataset_type: dataset,
+        p_file_name: fileName,
+        p_file_sha256: sha256,
+        p_idempotency_key: idempotencyKey,
+        p_duplicate_mode: duplicateMode,
+        p_rows: cleanPayload,
       });
+
       if (error) throw error;
-      const res = data as { error?: string; validCount?: number; invalidCount?: number };
+      const res = data as CommitSummary & { error?: string };
       if (res.error) throw new Error(res.error);
 
-      toast.success(`Import processed: ${res.validCount ?? 0} valid, ${res.invalidCount ?? 0} invalid.`);
+      setCommitResult(res);
+      toast.success(
+        `Committed: ${res.createdCount} created (${res.authCreatedCount} Auth accounts), ${res.existingCount} existing, ${res.failedCount} failed.`,
+      );
       await queryClient.invalidateQueries({ queryKey: ['academic-upload-history'] });
+      await queryClient.invalidateQueries({ queryKey: ['students-all'] });
+      await queryClient.invalidateQueries({ queryKey: ['admin-staff-role-matrix'] });
     } catch (err) {
-      toast.error(extractErrorMessage(err));
+      toast.error(extractErrorMessage(err, 'Unable to commit import batch.'));
     } finally {
       setCommitting(false);
     }
   };
+
+  const handleRetryFailed = () => {
+    if (!commitResult) return;
+    const failedRowNums = new Set(commitResult.errors.map((e) => e.row));
+    const retryList = previewRows.filter((r) => failedRowNums.has(r._row_number));
+    if (retryList.length === 0) return;
+    void executeCommit(retryList);
+  };
+
+  const allOnPageSelected =
+    pagedRows.length > 0 && pagedRows.every((r) => Boolean(selectedRows[r._row_number]));
 
   return (
     <AppShell
@@ -135,6 +285,7 @@ export function BulkImportPage() {
       ]}
     >
       <div className="space-y-6">
+        {/* Upload & Configuration Panel */}
         <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="space-y-1.5">
@@ -145,7 +296,8 @@ export function BulkImportPage() {
                 onChange={(e) => {
                   setDataset(e.target.value as ImportDatasetType);
                   setPreviewRows([]);
-                  setRowErrors([]);
+                  setSelectedRows({});
+                  setCommitResult(null);
                 }}
                 className="h-12 w-full rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm font-semibold"
               >
@@ -165,8 +317,8 @@ export function BulkImportPage() {
                 onChange={(e) => setDuplicateMode(e.target.value as typeof duplicateMode)}
                 className="h-12 w-full rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm"
               >
+                <option value="skip">Skip existing records (preserve passwords)</option>
                 <option value="reject">Reject duplicates</option>
-                <option value="skip">Skip existing records</option>
                 <option value="update_authorized">Authorized update mode</option>
               </select>
             </div>
@@ -187,10 +339,11 @@ export function BulkImportPage() {
           <div className="rounded-xl border-2 border-dashed border-outline-variant bg-surface-container-low p-6 text-center space-y-2">
             <FileSpreadsheet className="h-8 w-8 text-primary-container mx-auto" />
             <p className="text-sm font-semibold text-text-primary">
-              Upload XLSX, XLS, or CSV (Max 10 MB)
+              Upload XLSX, XLS, or CSV (Max 10 MB) — Staged Preview Before Database Commit
             </p>
             <p className="text-xs text-text-muted">
-              Required columns: {IMPORT_TEMPLATE_COLUMNS[dataset].join(', ')}
+              Required columns: {IMPORT_TEMPLATE_COLUMNS[dataset].join(', ')} • Default temp password:{' '}
+              <code className="font-mono font-bold text-primary">Rec@2026</code>
             </p>
             <input
               type="file"
@@ -199,60 +352,297 @@ export function BulkImportPage() {
               className="mx-auto block text-xs"
             />
           </div>
+        </div>
 
-          {previewRows.length > 0 && (
-            <div className="space-y-3 rounded-xl border border-border-subtle p-4 bg-surface-container-lowest">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-3 text-xs font-bold">
+        {/* Full Tabular Record Preview (No DB Writes Until Confirm & Commit) */}
+        {previewRows.length > 0 && (
+          <div className="rounded-xl border border-border-subtle bg-surface-white p-4 sm:p-5 shadow-rec-card space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-primary">
+                  Record Preview — {fileName}
+                </h2>
+                <div className="flex flex-wrap items-center gap-3 mt-1 text-xs font-bold">
                   <span>Total: {previewRows.length}</span>
                   <span className="inline-flex items-center gap-1 text-[#1E7E34]">
-                    <CheckCircle2 className="h-4 w-4" />
-                    Valid: {previewRows.length - rowErrors.length}
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Valid: {validCount}
                   </span>
                   <span className="inline-flex items-center gap-1 text-[#D32F2F]">
-                    <XCircle className="h-4 w-4" />
-                    Invalid: {rowErrors.length}
+                    <XCircle className="h-3.5 w-3.5" />
+                    Invalid: {invalidCount}
                   </span>
+                  {dupCount > 0 && (
+                    <span className="text-[#B78103]">Duplicates in file: {dupCount}</span>
+                  )}
+                  <span className="text-[#681B91]">Selected: {selectedValidRows.length}</span>
                 </div>
+              </div>
 
+              <Button
+                type="button"
+                onClick={() => setConfirmOpen(true)}
+                disabled={committing || selectedValidRows.length === 0}
+              >
+                <Upload className="h-4 w-4" />
+                {committing
+                  ? 'Committing Batch...'
+                  : `Confirm & Commit Batch (${selectedValidRows.length})`}
+              </Button>
+            </div>
+
+            {/* Search & Status Filters */}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="h-4 w-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  placeholder="Filter preview rows..."
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
+                  className="pl-9"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(['all', 'valid', 'invalid', 'duplicate'] as const).map((st) => (
+                  <Button
+                    key={st}
+                    type="button"
+                    size="sm"
+                    variant={statusFilter === st ? 'default' : 'outline'}
+                    onClick={() => {
+                      setStatusFilter(st);
+                      setPage(1);
+                    }}
+                  >
+                    {st === 'all'
+                      ? 'All'
+                      : st === 'valid'
+                        ? 'Valid'
+                        : st === 'invalid'
+                          ? 'Invalid'
+                          : 'Duplicates'}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            {/* Full-Width Responsive Data Table */}
+            <div className="overflow-x-auto rounded-xl border border-border-subtle">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-[#F3E8FA] text-[#681B91] font-bold uppercase tracking-wider">
+                  <tr>
+                    <th className="p-2.5 border-b border-border-subtle w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all rows on page"
+                        checked={allOnPageSelected}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSelectedRows((prev) => {
+                            const next = { ...prev };
+                            pagedRows.forEach((r) => {
+                              if (r._valid) next[r._row_number] = checked;
+                            });
+                            return next;
+                          });
+                        }}
+                      />
+                    </th>
+                    <th className="p-2.5 border-b border-border-subtle">Row</th>
+                    {columns.map((col) => (
+                      <th key={col} className="p-2.5 border-b border-border-subtle whitespace-nowrap">
+                        {col}
+                      </th>
+                    ))}
+                    <th className="p-2.5 border-b border-border-subtle">Validation</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {pagedRows.map((row) => (
+                    <tr
+                      key={row._row_number}
+                      className={row._valid ? 'bg-white hover:bg-surface-container-low' : 'bg-[#FFEBEE]/50'}
+                    >
+                      <td className="p-2.5">
+                        <input
+                          type="checkbox"
+                          disabled={!row._valid}
+                          checked={Boolean(selectedRows[row._row_number])}
+                          onChange={(e) =>
+                            setSelectedRows((prev) => ({
+                              ...prev,
+                              [row._row_number]: e.target.checked,
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="p-2.5 font-mono font-bold text-text-muted">#{row._row_number}</td>
+                      {columns.map((col) => (
+                        <td key={col} className="p-2.5 whitespace-nowrap">
+                          {String(row[col] ?? '') || <span className="text-text-muted">—</span>}
+                        </td>
+                      ))}
+                      <td className="p-2.5 whitespace-nowrap">
+                        {row._valid ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F5E9] px-2 py-0.5 text-[10px] font-bold text-[#1E7E34]">
+                            Valid
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FFEBEE] px-2 py-0.5 text-[10px] font-bold text-[#D32F2F]">
+                            {row._error}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-text-muted">
+                  Page {page} of {totalPages} ({filteredRows.length} matching rows)
+                </span>
                 <div className="flex gap-2">
-                  {rowErrors.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => p - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={page >= totalPages}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Post-Commit Account Provisioning & Result Summary */}
+        {commitResult && (
+          <div className="rounded-xl border border-[#C8E6C9] bg-surface-white p-5 shadow-rec-card space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-extrabold text-[#1E7E34]">
+                Import &amp; Account Provisioning Summary
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    exportRecordsToCsv(
+                      `import_report_${dataset}.csv`,
+                      commitResult.results.map((r) => ({
+                        row: r.row,
+                        status: r.status,
+                        identifier: r.identifier ?? '',
+                        email: r.email ?? '',
+                        error: r.error ?? '',
+                      })),
+                    )
+                  }
+                >
+                  <Download className="h-4 w-4" />
+                  Download Import Report
+                </Button>
+                {commitResult.failedCount > 0 && (
+                  <>
                     <Button
+                      type="button"
                       size="sm"
                       variant="outline"
                       onClick={() =>
                         exportRecordsToCsv(
-                          `import_errors_${dataset}.csv`,
-                          rowErrors.map((e) => ({ row: e.row, error: e.message })),
+                          `failed_rows_${dataset}.csv`,
+                          commitResult.errors.map((e) => ({ row: e.row, error: e.message })),
                         )
                       }
                     >
-                      Download Error Report
+                      Download Failed Records
                     </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    onClick={handleCommit}
-                    disabled={committing || rowErrors.length > 0}
-                  >
-                    <Upload className="h-4 w-4" />
-                    {committing ? 'Committing...' : 'Confirm & Commit Batch'}
-                  </Button>
-                </div>
+                    <Button type="button" size="sm" onClick={handleRetryFailed} disabled={committing}>
+                      <RefreshCw className="h-4 w-4" />
+                      Retry Failed Records
+                    </Button>
+                  </>
+                )}
+                <Link
+                  to="/admin/users"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#681B91] text-white px-3 py-1.5 text-xs font-bold"
+                >
+                  <Users className="h-4 w-4" />
+                  View Imported Users
+                </Link>
               </div>
-
-              {rowErrors.length > 0 && (
-                <div className="max-h-40 overflow-y-auto rounded-lg bg-[#FFEBEE] p-3 text-xs text-[#D32F2F] space-y-1">
-                  {rowErrors.map((err, i) => (
-                    <p key={i}>
-                      <strong>Row {err.row}:</strong> {err.message}
-                    </p>
-                  ))}
-                </div>
-              )}
             </div>
-          )}
-        </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+              <div className="rounded-lg bg-surface-container-low p-3">
+                <span className="text-text-muted block">Total Processed</span>
+                <span className="text-lg font-extrabold text-text-primary">{commitResult.total}</span>
+              </div>
+              <div className="rounded-lg bg-[#E8F5E9] p-3">
+                <span className="text-[#1E7E34] block">Records Created</span>
+                <span className="text-lg font-extrabold text-[#1E7E34]">
+                  {commitResult.createdCount}
+                </span>
+              </div>
+              <div className="rounded-lg bg-[#F3E8FA] p-3">
+                <span className="text-[#681B91] block">Auth Accounts Created</span>
+                <span className="text-lg font-extrabold text-[#681B91]">
+                  {commitResult.authCreatedCount}
+                </span>
+              </div>
+              <div className="rounded-lg bg-[#FFF8E1] p-3">
+                <span className="text-[#B78103] block">Existing / Skipped</span>
+                <span className="text-lg font-extrabold text-[#B78103]">
+                  {commitResult.existingCount}
+                </span>
+              </div>
+              <div className="rounded-lg bg-[#FFEBEE] p-3">
+                <span className="text-[#D32F2F] block">Failed</span>
+                <span className="text-lg font-extrabold text-[#D32F2F]">
+                  {commitResult.failedCount}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Confirm Commit Dialog */}
+        <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Confirm Bulk Import Batch</DialogTitle>
+              <DialogDescription>
+                Commit {selectedValidRows.length} selected valid record(s) from {fileName} into the live Supabase database and provision Auth accounts (temporary password: Rec@2026, first-login password change enforced).
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="button" onClick={() => void executeCommit(selectedValidRows)}>
+                Confirm &amp; Commit ({selectedValidRows.length})
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <section className="space-y-3">
           <h2 className="text-sm font-bold uppercase tracking-wider text-primary">Import History</h2>

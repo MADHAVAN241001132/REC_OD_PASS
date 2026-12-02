@@ -197,7 +197,30 @@ async function main() {
     throw new Error('SECURITY/VALIDATION VIOLATION: Retrospective OD accepted a future date!');
   }
 
-  console.log('10. Verifying complete HOD Sign & Approve transaction (pgcrypto gen_random_bytes + pass + QR)...');
+  console.log('10. Verifying complete HOD Sign & Approve transaction + mandatory proof view across all stages...');
+  const { data: attRow } = await adminClient
+    .from('od_attachments')
+    .select('id')
+    .eq('od_record_id', retroOdId)
+    .limit(1)
+    .single();
+
+  // Event Head cannot approve without viewing proof first
+  const { error: ehNoProofErr } = await ehClient.rpc('event_head_verify_retrospective_od', {
+    p_od_record_id: retroOdId,
+    p_decision: 'approve',
+    p_remarks: 'Should fail before proof review',
+  });
+  if (!ehNoProofErr) {
+    throw new Error('SECURITY VIOLATION: Event Head approved without reviewing proof!');
+  }
+
+  const { error: ehAckErr } = await ehClient.rpc('acknowledge_proof_view', {
+    p_od_record_id: retroOdId,
+    p_attachment_id: attRow.id,
+  });
+  if (ehAckErr) throw new Error(`ehClient acknowledge_proof_view failed: ${ehAckErr.message}`);
+
   // Advance our temporary test OD through Event Head -> AHOD -> HOD Sign & Approve
   const { error: ehDecErr } = await ehClient.rpc('event_head_verify_retrospective_od', {
     p_od_record_id: retroOdId,
@@ -206,6 +229,11 @@ async function main() {
   });
   if (ehDecErr) throw new Error(`Event Head verify failed: ${ehDecErr.message}`);
 
+  await ahodClient.rpc('acknowledge_proof_view', {
+    p_od_record_id: retroOdId,
+    p_attachment_id: attRow.id,
+  });
+
   const { error: ahodDecErr } = await ahodClient.rpc('ahod_decide_od', {
     p_od_record_id: retroOdId,
     p_decision: 'approve',
@@ -213,12 +241,6 @@ async function main() {
   });
   if (ahodDecErr) throw new Error(`AHOD approve failed: ${ahodDecErr.message}`);
 
-  const { data: attRow } = await adminClient
-    .from('od_attachments')
-    .select('id')
-    .eq('od_record_id', retroOdId)
-    .limit(1)
-    .single();
   await hodClient.rpc('acknowledge_proof_view', {
     p_od_record_id: retroOdId,
     p_attachment_id: attRow.id,
@@ -233,6 +255,15 @@ async function main() {
   }
   console.log(`   OK: HOD Sign & Approve succeeded! Pass=${hodSignRes.pass_id}, Ref=${hodSignRes.approval_reference}`);
 
+  // Verify public Pass ID lookup works via verify_od_pass_public
+  const { data: pubPassById, error: pubPassErr } = await anonClient.rpc('verify_od_pass_public', {
+    p_token: hodSignRes.pass_id,
+  });
+  if (pubPassErr || !pubPassById?.found || pubPassById?.pass_id !== hodSignRes.pass_id) {
+    throw new Error(`Public Pass ID verification failed: ${pubPassErr?.message || JSON.stringify(pubPassById)}`);
+  }
+  console.log(`   OK: Public verification by Pass ID (${hodSignRes.pass_id}) succeeded.`);
+
   // Duplicate approval prevention
   const { error: dupHodErr } = await hodClient.rpc('hod_sign_and_approve_od', {
     p_od_record_id: retroOdId,
@@ -243,6 +274,62 @@ async function main() {
 
   // Clean up temporary test OD record (cascades pass/attachments/revisions)
   await adminClient.from('od_records').delete().eq('id', retroOdId);
+
+  console.log('11. Verifying Bulk Import RPC, System Settings Audit, and OD Categories...');
+  const { data: catRows, error: catErr } = await stuClient
+    .from('od_categories')
+    .select('id, name')
+    .eq('is_active', true);
+  if (catErr || (catRows ?? []).length === 0) {
+    throw new Error(`Expected active od_categories rows, got ${catErr?.message || 0}`);
+  }
+
+  const tempEmail = `rls.bulk.${Date.now()}@passproof.example`;
+  const tempRoll = `RLS${Date.now().toString().slice(-6)}`;
+  const { data: bulkRes, error: bulkErr } = await admClient.rpc('admin_bulk_import_commit', {
+    p_dataset_type: 'students',
+    p_file_name: 'rls-verify.csv',
+    p_file_sha256: `rls-${Date.now()}`,
+    p_idempotency_key: `rls-idem-${Date.now()}`,
+    p_duplicate_mode: 'skip',
+    p_rows: [
+      {
+        full_name: 'RLS Bulk Verify Student',
+        email: tempEmail,
+        roll_no: tempRoll,
+        department_code: 'CSE',
+        class_name: 'III Year A',
+        phone_number: '9876543210',
+      },
+    ],
+  });
+  if (bulkErr || bulkRes?.createdCount !== 1) {
+    throw new Error(`admin_bulk_import_commit failed: ${bulkErr?.message || JSON.stringify(bulkRes)}`);
+  }
+  // Verify the newly imported student can authenticate with default password Rec@2026
+  const importedClient = await signInAs(tempRoll, 'Rec@2026');
+  const { data: importedProfile } = await importedClient
+    .from('profiles')
+    .select('must_change_password, phone_number')
+    .single();
+  if (!importedProfile?.must_change_password || importedProfile?.phone_number !== '+919876543210') {
+    throw new Error(`Imported profile flags/phone mismatch: ${JSON.stringify(importedProfile)}`);
+  }
+  console.log('   OK: Bulk import RPC created real Auth user (Rec@2026) with +91 phone & must_change_password.');
+
+  // Cleanup imported test user
+  const { data: importedUserRow } = await adminClient
+    .from('profiles')
+    .select('id')
+    .eq('email', tempEmail)
+    .single();
+  if (importedUserRow?.id) {
+    await adminClient.from('students').delete().eq('user_id', importedUserRow.id);
+    await adminClient.from('login_identifiers').delete().eq('user_id', importedUserRow.id);
+    await adminClient.from('user_roles').delete().eq('user_id', importedUserRow.id);
+    await adminClient.from('profiles').delete().eq('id', importedUserRow.id);
+    await adminClient.auth.admin.deleteUser(importedUserRow.id);
+  }
 
   console.log('ALL LIVE SUPABASE DATABASE, RLS & WORKFLOW CHECKS PASSED!');
 }

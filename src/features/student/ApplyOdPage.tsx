@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Calendar, CheckCircle2, FilePlus2, User } from 'lucide-react';
+import { Calendar, CheckCircle2, Eye, FilePlus2, User } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { TimePicker12h } from '@/components/shared/TimePicker12h';
 import { FileUploadCard } from '@/components/shared/FileUploadCard';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { MAX_PROOF_SIZE_BYTES } from '@/lib/constants';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import {
@@ -29,7 +30,8 @@ export function ApplyOdPage() {
   const [applicationCategory, setApplicationCategory] = useState<'advance' | 'retrospective'>('advance');
   const [mode, setMode] = useState<'single' | 'multi'>('single');
   const [eventName, setEventName] = useState('');
-  const [eventCategory, setEventCategory] = useState('Symposium / Technical');
+  const [eventCategory, setEventCategory] = useState('Symposium');
+  const [customCategory, setCustomCategory] = useState('');
   const [organizer, setOrganizer] = useState('');
   const [venue, setVenue] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -40,7 +42,30 @@ export function ApplyOdPage() {
   const [startTime, setStartTime] = useState('08:30');
   const [endTime, setEndTime] = useState('15:30');
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const previewUrl = useMemo(() => (proofFile ? URL.createObjectURL(proofFile) : null), [proofFile]);
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const categoriesQuery = useQuery({
+    queryKey: ['od-categories-active'],
+    enabled: Boolean(user?.id && isSupabaseConfigured),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('od_categories')
+        .select('id, name')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true })
+        .order('name', { ascending: true });
+      if (error) return [];
+      return data ?? [];
+    },
+  });
 
   const eventsQuery = useQuery({
     queryKey: ['student-available-events'],
@@ -109,10 +134,16 @@ export function ApplyOdPage() {
         return;
       }
     }
+    if (eventCategory === 'Other' && !customCategory.trim()) {
+      toast.error('Please enter your custom OD category.');
+      return;
+    }
     if (!proofFile) {
       toast.error('Supporting proof document (PDF/JPG/PNG) is required.');
       return;
     }
+    const resolvedCategory =
+      eventCategory === 'Other' ? customCategory.trim() : eventCategory.trim();
 
     setSubmitting(true);
     try {
@@ -130,7 +161,7 @@ export function ApplyOdPage() {
       if (applicationCategory === 'advance') {
         const { error: rpcErr } = await supabase.rpc('submit_advance_od', {
           p_event_or_activity_name: eventName.trim(),
-          p_event_category: eventCategory.trim() || null,
+          p_event_category: resolvedCategory || null,
           p_organizer: organizer.trim() || null,
           p_venue: venue.trim() || null,
           p_reason: reason.trim(),
@@ -150,7 +181,7 @@ export function ApplyOdPage() {
       } else {
         const { error: rpcErr } = await supabase.rpc('submit_retrospective_od', {
           p_event_or_activity_name: eventName.trim(),
-          p_event_category: eventCategory.trim() || null,
+          p_event_category: resolvedCategory || null,
           p_organizer: organizer.trim() || null,
           p_venue: venue.trim() || null,
           p_reason: reason.trim(),
@@ -319,13 +350,48 @@ export function ApplyOdPage() {
           )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="od-category">Category</Label>
-              <Input
+              <Label htmlFor="od-category">Category *</Label>
+              <select
                 id="od-category"
-                placeholder="Symposium / Hackathon"
                 value={eventCategory}
                 onChange={(e) => setEventCategory(e.target.value)}
-              />
+                className="h-11 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
+              >
+                {(categoriesQuery.data && categoriesQuery.data.length > 0
+                  ? categoriesQuery.data.map((c) => c.name)
+                  : [
+                      'Symposium',
+                      'Hackathon',
+                      'Workshop',
+                      'Conference',
+                      'Paper Presentation',
+                      'Sports',
+                      'Cultural',
+                      'NSS / NCC',
+                      'Internship / Industrial Visit',
+                      'Other',
+                    ]
+                ).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+                {categoriesQuery.data &&
+                  categoriesQuery.data.length > 0 &&
+                  !categoriesQuery.data.some((c) => c.name.toLowerCase() === 'other') && (
+                    <option value="Other">Other</option>
+                  )}
+              </select>
+              {eventCategory === 'Other' && (
+                <Input
+                  id="od-category-custom"
+                  placeholder="Enter custom category..."
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                  className="mt-1.5"
+                  required
+                />
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="od-organizer">Organizer</Label>
@@ -459,7 +525,20 @@ export function ApplyOdPage() {
 
         {/* Card 4: Supporting Proof */}
         <section className="rounded-xl border border-border-subtle bg-surface-white p-4 sm:p-5 shadow-rec-card space-y-3">
-          <h3 className="text-sm font-bold text-primary">Supporting Proof Document</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-primary">Supporting Proof Document</h3>
+            {proofFile && previewUrl && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPreviewOpen(true)}
+              >
+                <Eye className="h-3.5 w-3.5" />
+                Preview Document
+              </Button>
+            )}
+          </div>
           <FileUploadCard
             label="Upload Invitation, Bonafide, or Registration Proof"
             accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
@@ -468,6 +547,15 @@ export function ApplyOdPage() {
             onFileSelect={setProofFile}
             helperText="Private encrypted storage • PDF, JPG, PNG up to 5 MB"
           />
+          {proofFile && previewUrl && (
+            <ProofDocumentViewer
+              open={previewOpen}
+              onOpenChange={setPreviewOpen}
+              url={previewUrl}
+              fileName={proofFile.name}
+              mimeType={proofFile.type}
+            />
+          )}
         </section>
 
         {/* Card 5: Summary & Submit */}

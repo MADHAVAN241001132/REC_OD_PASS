@@ -208,4 +208,36 @@ test.describe('PassProof 2.0 E2E, Visual Audit & Responsive Verification', () =>
     await page.goto('/mentor/mentees');
     await expect(page.getByText(/DEMO-STU-001/i).first()).toBeVisible({ timeout: 15000 });
   });
+
+  test('Admin Bulk Import & System Settings render cleanly, and Student Weekly Timetable & Events load', async ({ page }) => {
+    const admPw = serverEnv.DEMO_PW_ADMIN;
+    const stuPw = serverEnv.DEMO_PW_STUDENT;
+    if (!admPw || !stuPw) throw new Error('Demo credentials missing in .env.server');
+
+    await loginAs(page, 'admin@passproof.example', admPw);
+    await expect(page.getByRole('heading', { name: /^Admin Dashboard$/i })).toBeVisible({ timeout: 15000 });
+
+    await page.goto('/admin/academic/import');
+    await expect(page.getByRole('heading', { name: /Bulk Academic Excel & CSV Import/i })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Rec@2026/i).first()).toBeVisible();
+
+    await page.goto('/admin/settings');
+    await expect(page.getByRole('heading', { name: /System Settings & Policies/i })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/OD Category Management/i)).toBeVisible();
+
+    await page.goto('/login');
+    await page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+
+    await loginAs(page, 'DEMO-STU-001', stuPw);
+    await expect(page.getByRole('heading', { name: /^Student Dashboard$/i })).toBeVisible({ timeout: 15000 });
+
+    await page.goto('/student/timetable');
+    await expect(page.getByRole('button', { name: /Current Week/i })).toBeVisible({ timeout: 15000 });
+
+    await page.goto('/student/events');
+    await expect(page.getByRole('heading', { name: /Available Institutional Events/i })).toBeVisible({ timeout: 15000 });
+  });
 });

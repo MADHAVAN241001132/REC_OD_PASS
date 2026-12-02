@@ -38,10 +38,12 @@ import {
   StatCard,
 } from '@/components/shared/cards';
 import {
-  createSignedProofUrl,
   fetchActiveHodSignature,
   fetchOdApplications,
 } from '@/services/passproofService';
+import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { computePassValidity } from '@/utils/passValidity';
 import { generateDigitalPassPdf } from '@/utils/pdfPass';
@@ -236,15 +238,29 @@ export function HodPendingApprovalsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
-  const [viewedProofIds, setViewedProofIds] = useState<Record<string, boolean>>({});
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const prb = useProofReviewAndBulk(user?.id, 'hod');
 
   const pendingQuery = useQuery({
     queryKey: ['hod-pending'],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications({ statuses: ['pending_hod', 'department_approved'] }),
+  });
+
+  const pendingEventsQuery = useQuery({
+    queryKey: ['hod-pending-events'],
+    enabled: isSupabaseConfigured,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('events')
+        .select('*, profiles!events_event_head_id_fkey(full_name), event_participants(id, registration_status, students(full_name, roll_no, departments(name)))')
+        .eq('status', 'pending_hod')
+        .order('submitted_at', { ascending: false });
+      if (error) return [];
+      return data ?? [];
+    },
   });
 
   const activeSigQuery = useQuery({
@@ -253,46 +269,35 @@ export function HodPendingApprovalsPage() {
     queryFn: () => fetchActiveHodSignature(user!.id),
   });
 
-  // Also load existing server-side proof_view_logs for current user
-  const proofLogsQuery = useQuery({
-    queryKey: ['hod-proof-logs', user?.id],
-    enabled: Boolean(user?.id && isSupabaseConfigured),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('proof_view_logs')
-        .select('od_record_id, attachment_id')
-        .eq('viewer_id', user!.id);
-      if (error) throw error;
-      return data ?? [];
-    },
-  });
+  const handleViewProof = (od: OdApplication) => {
+    void prb.openProofViewer(od);
+  };
 
-  const handleViewProof = async (od: OdApplication) => {
-    const proof = od.attachments?.find(
-      (a) =>
-        a.is_current &&
-        (a.attachment_kind === 'supporting_proof' || a.attachment_kind === 'event_document'),
-    );
-    if (!proof) {
-      toast.error('No supporting proof document found. Final approval is blocked.');
+  const handleApproveConsolidatedEvent = async (eventId: string, decision: 'approve' | 'reject') => {
+    if (decision === 'approve' && !activeSigQuery.data) {
+      toast.error('Please configure your HOD Digital Signature first.');
       return;
     }
-
+    setBusyId(eventId);
     try {
-      const url = await createSignedProofUrl(proof.bucket_id, proof.storage_path);
-      window.open(url, '_blank', 'noopener,noreferrer');
-
-      const { error } = await supabase.rpc('acknowledge_proof_view', {
-        p_od_record_id: od.id,
-        p_attachment_id: proof.id,
+      const { data, error } = await supabase.rpc('hod_approve_event_consolidated_od', {
+        p_event_id: eventId,
+        p_decision: decision,
+        p_remarks: decision === 'approve' ? 'Consolidated Event OD signed by HOD' : 'Rejected by HOD',
       });
       if (error) throw error;
-
-      setViewedProofIds((prev) => ({ ...prev, [od.id]: true }));
-      await queryClient.invalidateQueries({ queryKey: ['hod-proof-logs'] });
-      toast.success('Supporting proof opened and acknowledged.');
+      const res = data as { passes_issued?: number };
+      toast.success(
+        decision === 'approve'
+          ? `Event OD signed & approved! ${res?.passes_issued ?? 0} individual pass(es) issued.`
+          : 'Consolidated Event OD rejected.',
+      );
+      await queryClient.invalidateQueries({ queryKey: ['hod-pending-events'] });
+      await queryClient.invalidateQueries({ queryKey: ['hod-all-ods'] });
     } catch (err) {
-      toast.error(extractErrorMessage(err));
+      toast.error(extractErrorMessage(err, 'Unable to process consolidated Event OD.'));
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -372,6 +377,57 @@ export function HodPendingApprovalsPage() {
           </a>
         </div>
       )}
+      {(pendingEventsQuery.data ?? []).length > 0 && (
+        <section className="mb-6 space-y-3">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-primary">
+            Consolidated Event OD Approvals ({pendingEventsQuery.data?.length ?? 0})
+          </h2>
+          <ResponsiveCardGrid variant="detail">
+            {(pendingEventsQuery.data ?? []).map((ev) => {
+              const registered = ((ev.event_participants as Array<{ registration_status?: string }> | null) ?? []).filter(
+                (p) => p.registration_status === 'registered',
+              );
+              return (
+                <div
+                  key={ev.id}
+                  className="rounded-xl border border-[#E7B4FF] bg-surface-white p-4 shadow-rec-card space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-primary">{ev.event_name}</h3>
+                      <p className="text-xs text-text-muted">
+                        Event Head: {(ev.profiles as { full_name?: string } | null)?.full_name || 'Event Head'} •{' '}
+                        {registered.length} Registered Participant(s)
+                      </p>
+                      <p className="text-xs text-text-muted mt-0.5">
+                        {ev.start_date} – {ev.end_date} • {ev.venue}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 justify-end border-t border-surface-container pt-2">
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={busyId === ev.id}
+                      onClick={() => void handleApproveConsolidatedEvent(ev.id, 'reject')}
+                    >
+                      Reject Event OD
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={busyId === ev.id || !activeSigQuery.data}
+                      onClick={() => void handleApproveConsolidatedEvent(ev.id, 'approve')}
+                    >
+                      Sign &amp; Approve Event OD ({registered.length})
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </ResponsiveCardGrid>
+        </section>
+      )}
+
       {pendingQuery.isLoading ? (
         <CardSkeleton count={4} />
       ) : pendingQuery.isError ? (
@@ -382,38 +438,68 @@ export function HodPendingApprovalsPage() {
           description="AHOD-recommended requests awaiting HOD digital signature will appear here."
         />
       ) : (
-        <ResponsiveCardGrid variant="detail">
-          {(pendingQuery.data ?? []).map((od) => {
-            const currentProof = od.attachments?.find(
-              (a) =>
-                a.is_current &&
-                (a.attachment_kind === 'supporting_proof' ||
-                  a.attachment_kind === 'event_document'),
-            );
-            const serverViewed = Boolean(
-              currentProof &&
-                (proofLogsQuery.data ?? []).some(
-                  (l) => l.od_record_id === od.id && l.attachment_id === currentProof.id,
-                ),
-            );
-            const isProofViewed = Boolean(viewedProofIds[od.id] || serverViewed);
-
-            return (
+        <div className="space-y-4">
+          <BulkApprovalBar
+            selectedCount={(pendingQuery.data ?? []).filter((o) => prb.selectedIds[o.id]).length}
+            filteredCount={(pendingQuery.data ?? []).length}
+            eligibleSelectedCount={
+              (pendingQuery.data ?? []).filter((o) => prb.selectedIds[o.id] && prb.isProofViewed(o)).length
+            }
+            eligibleFilteredCount={
+              (pendingQuery.data ?? []).filter((o) => prb.isProofViewed(o)).length
+            }
+            allPageSelected={
+              (pendingQuery.data ?? []).length > 0 &&
+              (pendingQuery.data ?? []).every((o) => prb.selectedIds[o.id])
+            }
+            onSelectAllPage={(c) => prb.selectAllPage(pendingQuery.data ?? [], c)}
+            onClearSelection={prb.clearSelection}
+            busy={prb.bulkBusy || !activeSigQuery.data}
+            actionLabel="Sign & Approve"
+            onApproveSelected={async () => {
+              const list = (pendingQuery.data ?? []).filter((o) => prb.selectedIds[o.id]);
+              const res = await prb.runBulkApprove(list, 'Bulk digitally signed by HOD');
+              await queryClient.invalidateQueries({ queryKey: ['hod-pending'] });
+              await queryClient.invalidateQueries({ queryKey: ['hod-all-ods'] });
+              return res;
+            }}
+            onApproveAllFiltered={async () => {
+              const list = pendingQuery.data ?? [];
+              const res = await prb.runBulkApprove(list, 'Bulk digitally signed by HOD');
+              await queryClient.invalidateQueries({ queryKey: ['hod-pending'] });
+              await queryClient.invalidateQueries({ queryKey: ['hod-all-ods'] });
+              return res;
+            }}
+          />
+          <ResponsiveCardGrid variant="detail">
+            {(pendingQuery.data ?? []).map((od) => (
               <ApprovalRequestCard
                 key={od.id}
                 od={od}
                 mode="hod"
-                proofViewed={isProofViewed}
+                proofViewed={prb.isProofViewed(od)}
                 hasActiveSignature={Boolean(activeSigQuery.data)}
-                busy={busyId === od.id}
-                onViewProof={() => void handleViewProof(od)}
+                selectable
+                selected={Boolean(prb.selectedIds[od.id])}
+                onSelectChange={(c) => prb.toggleSelect(od.id, c)}
+                busy={busyId === od.id || prb.bulkBusy}
+                onViewProof={() => handleViewProof(od)}
                 onApprove={() => void handleFinalApprove(od)}
                 onReject={() => setRejectTarget(od)}
               />
-            );
-          })}
-        </ResponsiveCardGrid>
+            ))}
+          </ResponsiveCardGrid>
+        </div>
       )}
+
+      <ProofDocumentViewer
+        open={prb.viewerState.open}
+        onOpenChange={prb.setViewerOpen}
+        fileName={prb.viewerState.fileName}
+        mimeType={prb.viewerState.mimeType}
+        url={prb.viewerState.url}
+        onViewed={() => void prb.handleViewerViewed()}
+      />
 
       {/* Reject Modal */}
       <Dialog open={Boolean(rejectTarget)} onOpenChange={(o) => !o && setRejectTarget(null)}>

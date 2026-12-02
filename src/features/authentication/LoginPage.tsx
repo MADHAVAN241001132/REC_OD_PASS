@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { extractErrorMessage } from '@/lib/utils';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { AutoPwaInstallBanner } from '@/components/shared/PwaInstallPrompt';
 
 const loginSchema = z.object({
   identifier: z.string().trim().min(2, 'Enter your Email, Roll Number, or Staff ID'),
@@ -84,6 +85,8 @@ export function LoginPage() {
             Smart On-Duty Pass Management System
           </p>
         </div>
+
+        <AutoPwaInstallBanner />
 
         {/* Configuration Notice when Supabase env vars are missing */}
         {!isConfigured && (

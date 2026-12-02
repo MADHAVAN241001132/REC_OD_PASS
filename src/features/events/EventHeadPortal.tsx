@@ -41,11 +41,14 @@ import {
 } from '@/components/ui/dialog';
 import { TimePicker12h } from '@/components/shared/TimePicker12h';
 import {
-  createSignedProofUrl,
   fetchDepartments,
   fetchOdApplications,
   fetchStudentsList,
 } from '@/services/passproofService';
+import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
+import { exportRecordsToCsv } from '@/utils/spreadsheet';
 import type { OdApplication } from '@/types/domain';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage, getISTParts } from '@/lib/utils';
@@ -156,21 +159,47 @@ export function CreateEventPage() {
   const { dateStr: todayIST } = getISTParts();
 
   const [eventName, setEventName] = useState('');
-  const [eventType, setEventType] = useState('symposium');
+  const [eventType, setEventType] = useState('Technical Symposium');
+  const [organizer, setOrganizer] = useState('Rajalakshmi Engineering College');
   const [venue, setVenue] = useState('');
   const [description, setDescription] = useState('');
   const [startDate, setStartDate] = useState(todayIST);
   const [endDate, setEndDate] = useState(todayIST);
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('16:00');
+  const [regDeadlineDate, setRegDeadlineDate] = useState(todayIST);
+  const [regDeadlineTime, setRegDeadlineTime] = useState('17:00');
+  const [maxCapacity, setMaxCapacity] = useState('');
+  const [instructions, setInstructions] = useState('');
+  const [publishNow, setPublishNow] = useState(true);
   const [departmentId, setDepartmentId] = useState('');
   const [saving, setSaving] = useState(false);
 
   const deptsQuery = useQuery({ queryKey: ['departments'], enabled: isSupabaseConfigured, queryFn: fetchDepartments });
+  const categoriesQuery = useQuery({
+    queryKey: ['od-categories-active'],
+    enabled: isSupabaseConfigured,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('od_categories')
+        .select('name')
+        .eq('is_active', true)
+        .order('display_order');
+      return data ?? [];
+    },
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (endDate < startDate) {
+      toast.error('Event end date cannot precede start date.');
+      return;
+    }
+    if (regDeadlineDate > endDate) {
+      toast.error('Registration deadline must be on or before the event end date.');
+      return;
+    }
     setSaving(true);
     try {
       const { data: ay } = await supabase
@@ -187,22 +216,32 @@ export function CreateEventPage() {
         .insert({
           event_name: eventName.trim(),
           event_type: eventType,
+          category: eventType,
+          organizer: organizer.trim(),
           venue: venue.trim(),
           description: description.trim(),
           start_date: startDate,
           end_date: endDate,
           start_time: startTime,
           end_time: endTime,
+          registration_deadline_date: regDeadlineDate,
+          registration_deadline_time: regDeadlineTime,
+          max_capacity: maxCapacity ? Number(maxCapacity) : null,
+          additional_instructions: instructions.trim() || null,
           event_head_id: user.id,
           department_id: departmentId,
           academic_year_id: ay.id,
-          status: 'draft',
+          status: publishNow ? 'registration_open' : 'draft',
         })
         .select('id')
         .single();
 
       if (error || !created) throw error ?? new Error('Failed to create event');
-      toast.success('Event created. Add participating students and submit.');
+      toast.success(
+        publishNow
+          ? 'Event published for student registration.'
+          : 'Event saved as draft.',
+      );
       await queryClient.invalidateQueries({ queryKey: ['eh-events'] });
       navigate(`/event-head/events/${created.id}`);
     } catch (err) {
@@ -276,14 +315,95 @@ export function CreateEventPage() {
           <Label htmlFor="ev-desc">Description &amp; Instructions</Label>
           <textarea
             id="ev-desc"
+            required
             rows={3}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             className="w-full rounded-lg border border-[#E0E0E0] bg-surface-container-low p-3 text-sm"
           />
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="space-y-1">
+            <Label htmlFor="ev-cat">Event Category</Label>
+            <select
+              id="ev-cat"
+              value={eventType}
+              onChange={(e) => setEventType(e.target.value)}
+              className="h-11 w-full rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm"
+            >
+              {(categoriesQuery.data && categoriesQuery.data.length > 0
+                ? categoriesQuery.data.map((c) => c.name)
+                : ['Technical Symposium', 'Hackathon', 'Workshop', 'Seminar', 'Conference', 'Other']
+              ).map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ev-org">Organizer</Label>
+            <Input
+              id="ev-org"
+              required
+              value={organizer}
+              onChange={(e) => setOrganizer(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ev-cap">Max Capacity (Optional)</Label>
+            <Input
+              id="ev-cap"
+              type="number"
+              min={1}
+              placeholder="Unlimited"
+              value={maxCapacity}
+              onChange={(e) => setMaxCapacity(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <Label htmlFor="ev-reg-date">Registration Deadline Date</Label>
+            <Input
+              id="ev-reg-date"
+              type="date"
+              required
+              value={regDeadlineDate}
+              onChange={(e) => setRegDeadlineDate(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ev-reg-time">Registration Deadline Time</Label>
+            <Input
+              id="ev-reg-time"
+              type="time"
+              required
+              value={regDeadlineTime}
+              onChange={(e) => setRegDeadlineTime(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="ev-inst">Additional Instructions (Optional)</Label>
+          <Input
+            id="ev-inst"
+            placeholder="Dress code, reporting time, laptop requirement..."
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+          />
+        </div>
+        <label className="flex items-center gap-2.5 text-xs font-bold text-primary cursor-pointer">
+          <input
+            type="checkbox"
+            checked={publishNow}
+            onChange={(e) => setPublishNow(e.target.checked)}
+            className="h-4 w-4 accent-[#681B91]"
+          />
+          <span>Publish immediately for student registration</span>
+        </label>
         <Button type="submit" size="lg" className="w-full" disabled={saving}>
-          {saving ? 'Creating...' : 'Create Event & Manage Participants'}
+          {saving ? 'Saving...' : publishNow ? 'Publish Event & Open Registration' : 'Save Draft Event'}
         </Button>
       </form>
     </AppShell>
@@ -406,21 +526,6 @@ export function ManageEventParticipantsPage() {
     }
   };
 
-  const handleSubmitEventOds = async () => {
-    setSubmitting(true);
-    try {
-      const { data, error } = await supabase.rpc('submit_event_od', { p_event_id: eventId! });
-      if (error) throw error;
-      toast.success(`Submitted individual OD requests for ${data} participating student(s).`);
-      await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
-      await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const ev = eventQuery.data;
 
   return (
@@ -443,12 +548,109 @@ export function ManageEventParticipantsPage() {
                 {ev.start_date} – {ev.end_date} • {ev.venue}
               </p>
             </div>
-            {(ev.status === 'draft' || ev.status === 'rejected') && (
-              <Button onClick={handleSubmitEventOds} disabled={submitting}>
-                <Send className="h-4 w-4" />
-                {submitting ? 'Submitting...' : 'Submit Event OD Applications'}
+            <div className="flex flex-wrap gap-2">
+              {ev.status === 'draft' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const { error } = await supabase
+                      .from('events')
+                      .update({ status: 'registration_open' })
+                      .eq('id', ev.id);
+                    if (error) toast.error(extractErrorMessage(error));
+                    else {
+                      toast.success('Event published for student registration.');
+                      void queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
+                    }
+                  }}
+                >
+                  Publish Event
+                </Button>
+              )}
+              {['registration_open', 'registration_closed', 'submission_revoked', 'published', 'draft'].includes(
+                ev.status,
+              ) && (
+                <Button
+                  size="sm"
+                  disabled={submitting}
+                  onClick={async () => {
+                    setSubmitting(true);
+                    try {
+                      const { data, error } = await supabase.rpc('event_head_submit_consolidated_od', {
+                        p_event_id: ev.id,
+                      });
+                      if (error) throw error;
+                      const res = data as { participant_count?: number };
+                      toast.success(
+                        `Consolidated Event OD submitted to HOD (${res?.participant_count ?? 0} participants).`,
+                      );
+                      await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
+                      await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
+                    } catch (err) {
+                      toast.error(extractErrorMessage(err));
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                >
+                  <Send className="h-4 w-4" />
+                  {submitting ? 'Submitting...' : 'Submit Consolidated Event OD to HOD'}
+                </Button>
+              )}
+              {ev.status === 'pending_hod' && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={submitting}
+                  onClick={async () => {
+                    const reason = window.prompt(
+                      'Enter mandatory revocation reason (min 5 characters):',
+                    );
+                    if (!reason || reason.trim().length < 5) {
+                      toast.error('Revocation cancelled: reason must be at least 5 characters.');
+                      return;
+                    }
+                    setSubmitting(true);
+                    try {
+                      const { error } = await supabase.rpc('event_head_revoke_submission', {
+                        p_event_id: ev.id,
+                        p_reason: reason.trim(),
+                      });
+                      if (error) throw error;
+                      toast.success('Submission revoked and returned to editable state.');
+                      await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
+                    } catch (err) {
+                      toast.error(extractErrorMessage(err));
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                >
+                  Revoke OD Submission
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  exportRecordsToCsv(
+                    `event_participants_${ev.event_name.replace(/\s+/g, '_')}.csv`,
+                    (participantsQuery.data ?? []).map((p) => {
+                      const st = p.students as { roll_no?: string; full_name?: string } | null;
+                      return {
+                        roll_no: st?.roll_no ?? '',
+                        student_name: st?.full_name ?? '',
+                        registration_status: p.registration_status ?? 'registered',
+                        od_status: p.status ?? '',
+                      };
+                    }),
+                  )
+                }
+              >
+                Export Participants CSV
               </Button>
-            )}
+            </div>
           </div>
         )}
 
@@ -559,10 +761,12 @@ export function EventTrackingPage() {
 }
 
 export function EventHeadRetrospectivePage() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const prb = useProofReviewAndBulk(user?.id, 'event_head');
 
   const odsQuery = useQuery({
     queryKey: ['eh-retrospective-ods'],
@@ -570,18 +774,11 @@ export function EventHeadRetrospectivePage() {
     queryFn: () => fetchOdApplications({ statuses: ['pending_event_head'] }),
   });
 
-  const handleViewProof = async (od: OdApplication) => {
-    const proof = od.attachments?.find((a) => a.attachment_kind === 'supporting_proof' && a.is_current);
-    if (!proof) {
-      toast.error('No supporting proof attached.');
-      return;
-    }
-    try {
-      const url = await createSignedProofUrl(proof.bucket_id, proof.storage_path);
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    }
+  const pendingList = odsQuery.data ?? [];
+  const selectedList = pendingList.filter((o) => prb.selectedIds[o.id]);
+
+  const handleViewProof = (od: OdApplication) => {
+    void prb.openProofViewer(od);
   };
 
   const handleVerify = async (od: OdApplication) => {
@@ -643,20 +840,56 @@ export function EventHeadRetrospectivePage() {
             description="All post-event attendance claims have been verified."
           />
         ) : (
-          <ResponsiveCardGrid variant="detail">
-            {(odsQuery.data ?? []).map((od) => (
-              <ApprovalRequestCard
-                key={od.id}
-                od={od}
-                mode="event_head"
-                busy={busyId === od.id}
-                onViewProof={() => handleViewProof(od)}
-                onApprove={() => handleVerify(od)}
-                onReject={() => setRejectTarget(od)}
-              />
-            ))}
-          </ResponsiveCardGrid>
+          <>
+            <BulkApprovalBar
+              selectedCount={selectedList.length}
+              filteredCount={pendingList.length}
+              eligibleSelectedCount={selectedList.filter((o) => prb.isProofViewed(o)).length}
+              eligibleFilteredCount={pendingList.filter((o) => prb.isProofViewed(o)).length}
+              allPageSelected={pendingList.length > 0 && pendingList.every((o) => prb.selectedIds[o.id])}
+              onSelectAllPage={(c) => prb.selectAllPage(pendingList, c)}
+              onClearSelection={prb.clearSelection}
+              busy={prb.bulkBusy}
+              actionLabel="Verify Attendance"
+              onApproveSelected={async () => {
+                const res = await prb.runBulkApprove(selectedList, 'Attendance verified in bulk by Event Head');
+                await queryClient.invalidateQueries({ queryKey: ['eh-retrospective-ods'] });
+                return res;
+              }}
+              onApproveAllFiltered={async () => {
+                const res = await prb.runBulkApprove(pendingList, 'Attendance verified in bulk by Event Head');
+                await queryClient.invalidateQueries({ queryKey: ['eh-retrospective-ods'] });
+                return res;
+              }}
+            />
+            <ResponsiveCardGrid variant="detail">
+              {pendingList.map((od) => (
+                <ApprovalRequestCard
+                  key={od.id}
+                  od={od}
+                  mode="event_head"
+                  proofViewed={prb.isProofViewed(od)}
+                  selectable
+                  selected={Boolean(prb.selectedIds[od.id])}
+                  onSelectChange={(c) => prb.toggleSelect(od.id, c)}
+                  busy={busyId === od.id || prb.bulkBusy}
+                  onViewProof={() => handleViewProof(od)}
+                  onApprove={() => handleVerify(od)}
+                  onReject={() => setRejectTarget(od)}
+                />
+              ))}
+            </ResponsiveCardGrid>
+          </>
         )}
+
+        <ProofDocumentViewer
+          open={prb.viewerState.open}
+          onOpenChange={prb.setViewerOpen}
+          fileName={prb.viewerState.fileName}
+          mimeType={prb.viewerState.mimeType}
+          url={prb.viewerState.url}
+          onViewed={() => void prb.handleViewerViewed()}
+        />
 
         <Dialog open={Boolean(rejectTarget)} onOpenChange={(o) => !o && setRejectTarget(null)}>
           <DialogContent>

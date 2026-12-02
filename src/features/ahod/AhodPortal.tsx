@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Bell, CheckCircle2, CheckSquare, GraduationCap, ShieldCheck, User, XCircle } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -23,10 +24,12 @@ import {
   StudentCard,
 } from '@/components/shared/cards';
 import {
-  createSignedProofUrl,
   fetchOdApplications,
   fetchStudentsList,
 } from '@/services/passproofService';
+import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage } from '@/lib/utils';
 import type { OdApplication } from '@/types/domain';
@@ -88,11 +91,13 @@ export function AhodDashboard() {
 }
 
 export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejected' }) {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'advance' | 'retrospective'>('all');
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const prb = useProofReviewAndBulk(user?.id, 'ahod');
 
   const odsQuery = useQuery({
     queryKey: ['ahod-list', mode],
@@ -107,19 +112,10 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
     return o.status === 'rejected';
   });
 
-  const handleViewProof = async (od: OdApplication) => {
-    const proof = od.attachments?.find((a) => a.attachment_kind === 'supporting_proof' && a.is_current);
-    if (!proof) {
-      toast.error('No supporting proof attached.');
-      return;
-    }
-    try {
-      const url = await createSignedProofUrl(proof.bucket_id, proof.storage_path);
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    }
+  const handleViewProof = (od: OdApplication) => {
+    void prb.openProofViewer(od);
   };
+  const selectedList = filtered.filter((o) => prb.selectedIds[o.id]);
 
   const handleApprove = async (od: OdApplication) => {
     setBusyId(od.id);
@@ -195,19 +191,47 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
         ) : filtered.length === 0 ? (
           <EmptyStateCard title="No records found" description="Nothing in this queue." />
         ) : mode === 'pending' ? (
-          <ResponsiveCardGrid variant="detail">
-            {filtered.map((od) => (
-              <ApprovalRequestCard
-                key={od.id}
-                od={od}
-                mode="ahod"
-                busy={busyId === od.id}
-                onViewProof={() => handleViewProof(od)}
-                onApprove={() => handleApprove(od)}
-                onReject={() => setRejectTarget(od)}
-              />
-            ))}
-          </ResponsiveCardGrid>
+          <>
+            <BulkApprovalBar
+              selectedCount={selectedList.length}
+              filteredCount={filtered.length}
+              eligibleSelectedCount={selectedList.filter((o) => prb.isProofViewed(o)).length}
+              eligibleFilteredCount={filtered.filter((o) => prb.isProofViewed(o)).length}
+              allPageSelected={filtered.length > 0 && filtered.every((o) => prb.selectedIds[o.id])}
+              onSelectAllPage={(c) => prb.selectAllPage(filtered, c)}
+              onClearSelection={prb.clearSelection}
+              busy={prb.bulkBusy}
+              onApproveSelected={async () => {
+                const res = await prb.runBulkApprove(selectedList);
+                await queryClient.invalidateQueries({ queryKey: ['ahod-list'] });
+                await queryClient.invalidateQueries({ queryKey: ['ahod-ods'] });
+                return res;
+              }}
+              onApproveAllFiltered={async () => {
+                const res = await prb.runBulkApprove(filtered);
+                await queryClient.invalidateQueries({ queryKey: ['ahod-list'] });
+                await queryClient.invalidateQueries({ queryKey: ['ahod-ods'] });
+                return res;
+              }}
+            />
+            <ResponsiveCardGrid variant="detail">
+              {filtered.map((od) => (
+                <ApprovalRequestCard
+                  key={od.id}
+                  od={od}
+                  mode="ahod"
+                  proofViewed={prb.isProofViewed(od)}
+                  selectable
+                  selected={Boolean(prb.selectedIds[od.id])}
+                  onSelectChange={(c) => prb.toggleSelect(od.id, c)}
+                  busy={busyId === od.id || prb.bulkBusy}
+                  onViewProof={() => handleViewProof(od)}
+                  onApprove={() => handleApprove(od)}
+                  onReject={() => setRejectTarget(od)}
+                />
+              ))}
+            </ResponsiveCardGrid>
+          </>
         ) : (
           <ResponsiveCardGrid variant="detail">
             {filtered.map((od) => (
@@ -215,6 +239,15 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
             ))}
           </ResponsiveCardGrid>
         )}
+
+        <ProofDocumentViewer
+          open={prb.viewerState.open}
+          onOpenChange={prb.setViewerOpen}
+          fileName={prb.viewerState.fileName}
+          mimeType={prb.viewerState.mimeType}
+          url={prb.viewerState.url}
+          onViewed={() => void prb.handleViewerViewed()}
+        />
 
         <Dialog open={Boolean(rejectTarget)} onOpenChange={(o) => !o && setRejectTarget(null)}>
           <DialogContent>

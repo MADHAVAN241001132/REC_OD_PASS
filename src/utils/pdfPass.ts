@@ -4,14 +4,14 @@ import QRCode from 'qrcode';
 import type { OdPass } from '@/types/domain';
 import { formatDateReadable, formatTime12h } from '@/lib/utils';
 
-export function buildVerificationUrl(verificationToken: string): string {
-  const configured = (import.meta.env.VITE_APP_URL as string | undefined)?.replace(/\/$/, '');
-  const origin =
-    configured ||
-    (typeof window !== 'undefined' && window.location.origin
-      ? window.location.origin
-      : 'https://passproof.rajalakshmi.edu.in');
-  return `${origin}/verify/${verificationToken}`;
+export const PUBLIC_APP_URL = (
+  (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined) ||
+  (import.meta.env.VITE_APP_URL as string | undefined) ||
+  'https://rec-od-pass.vercel.app'
+).replace(/\/$/, '');
+
+export function buildVerificationUrl(passIdOrToken: string): string {
+  return `${PUBLIC_APP_URL}/verify/${encodeURIComponent(passIdOrToken.trim())}`;
 }
 
 export async function generateDigitalPassPdf(pass: OdPass): Promise<void> {
@@ -80,8 +80,8 @@ export async function generateDigitalPassPdf(pass: OdPass): Promise<void> {
 
   const afterTableY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 135;
 
-  // Genuine high-contrast QR Code encoding live production verification URL
-  const verifyUrl = buildVerificationUrl(pass.verification_token);
+  // Genuine high-contrast QR Code encoding live production verification URL with Pass ID
+  const verifyUrl = buildVerificationUrl(pass.pass_id || pass.verification_token);
   const qrDataUrl = await QRCode.toDataURL(verifyUrl, {
     width: 240,
     margin: 2,

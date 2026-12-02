@@ -34,10 +34,12 @@ import {
   TimetablePeriodCard,
 } from '@/components/shared/cards';
 import {
-  createSignedProofUrl,
   fetchOdApplications,
   fetchTimetablePeriods,
 } from '@/services/passproofService';
+import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { DAYS_OF_WEEK } from '@/lib/constants';
 import { extractErrorMessage, getISTParts } from '@/lib/utils';
@@ -195,19 +197,11 @@ export function ClassInchargePendingPage() {
   });
 
   const pendingList = (odsQuery.data ?? []).filter((o) => !cls?.id || o.class_id === cls.id);
+  const prb = useProofReviewAndBulk(user?.id, 'class_incharge');
+  const selectedList = pendingList.filter((o) => prb.selectedIds[o.id]);
 
-  const handleViewProof = async (od: OdApplication) => {
-    const proof = od.attachments?.find((a) => a.attachment_kind === 'supporting_proof' && a.is_current);
-    if (!proof) {
-      toast.error('No supporting proof attached.');
-      return;
-    }
-    try {
-      const url = await createSignedProofUrl(proof.bucket_id, proof.storage_path);
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    }
+  const handleViewProof = (od: OdApplication) => {
+    void prb.openProofViewer(od);
   };
 
   const handleApprove = async (od: OdApplication) => {
@@ -271,20 +265,57 @@ export function ClassInchargePendingPage() {
             description="All 1st-level Advance OD applications for your class have been reviewed."
           />
         ) : (
-          <ResponsiveCardGrid variant="detail">
-            {pendingList.map((od) => (
-              <ApprovalRequestCard
-                key={od.id}
-                od={od}
-                mode="class_incharge"
-                busy={busyId === od.id}
-                onViewProof={() => handleViewProof(od)}
-                onApprove={() => handleApprove(od)}
-                onReject={() => setRejectTarget(od)}
-              />
-            ))}
-          </ResponsiveCardGrid>
+          <>
+            <BulkApprovalBar
+              selectedCount={selectedList.length}
+              filteredCount={pendingList.length}
+              eligibleSelectedCount={selectedList.filter((o) => prb.isProofViewed(o)).length}
+              eligibleFilteredCount={pendingList.filter((o) => prb.isProofViewed(o)).length}
+              allPageSelected={pendingList.length > 0 && pendingList.every((o) => prb.selectedIds[o.id])}
+              onSelectAllPage={(c) => prb.selectAllPage(pendingList, c)}
+              onClearSelection={prb.clearSelection}
+              busy={prb.bulkBusy}
+              onApproveSelected={async () => {
+                const res = await prb.runBulkApprove(selectedList);
+                await queryClient.invalidateQueries({ queryKey: ['ci-pending-ods'] });
+                await queryClient.invalidateQueries({ queryKey: ['ci-ods'] });
+                return res;
+              }}
+              onApproveAllFiltered={async () => {
+                const res = await prb.runBulkApprove(pendingList);
+                await queryClient.invalidateQueries({ queryKey: ['ci-pending-ods'] });
+                await queryClient.invalidateQueries({ queryKey: ['ci-ods'] });
+                return res;
+              }}
+            />
+            <ResponsiveCardGrid variant="detail">
+              {pendingList.map((od) => (
+                <ApprovalRequestCard
+                  key={od.id}
+                  od={od}
+                  mode="class_incharge"
+                  proofViewed={prb.isProofViewed(od)}
+                  selectable
+                  selected={Boolean(prb.selectedIds[od.id])}
+                  onSelectChange={(c) => prb.toggleSelect(od.id, c)}
+                  busy={busyId === od.id || prb.bulkBusy}
+                  onViewProof={() => handleViewProof(od)}
+                  onApprove={() => handleApprove(od)}
+                  onReject={() => setRejectTarget(od)}
+                />
+              ))}
+            </ResponsiveCardGrid>
+          </>
         )}
+
+        <ProofDocumentViewer
+          open={prb.viewerState.open}
+          onOpenChange={prb.setViewerOpen}
+          fileName={prb.viewerState.fileName}
+          mimeType={prb.viewerState.mimeType}
+          url={prb.viewerState.url}
+          onViewed={() => void prb.handleViewerViewed()}
+        />
 
         <Dialog open={Boolean(rejectTarget)} onOpenChange={(o) => !o && setRejectTarget(null)}>
           <DialogContent>

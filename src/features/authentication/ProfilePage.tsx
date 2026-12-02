@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { IosInstallInstructionsCard } from '@/features/pwa/PwaHooksAndBanners';
+import { InstallAppSection } from '@/components/shared/PwaInstallPrompt';
+import { PhoneInput, toNormalizedIndianPhone } from '@/components/shared/PhoneInput';
 import { extractErrorMessage } from '@/lib/utils';
 
 export function ProfilePage() {
@@ -26,8 +27,13 @@ export function ProfilePage() {
   if (!user) return null;
 
   const handleEnrollPhone = async () => {
+    const normalized = toNormalizedIndianPhone(phone);
+    if (!normalized) {
+      toast.error('Enter a valid 10-digit Indian mobile number.');
+      return;
+    }
     try {
-      const { error } = await supabase.auth.updateUser({ phone: phone.trim() });
+      const { error } = await supabase.auth.updateUser({ phone: normalized });
       if (error) {
         toast.error(
           `Phone OTP could not be dispatched (${error.message}). Verify SMS provider configuration.`,
@@ -35,23 +41,25 @@ export function ProfilePage() {
         return;
       }
       setOtpPending(true);
-      toast.success('Verification OTP sent to your phone.');
+      toast.success(`Verification OTP sent to ${normalized}.`);
     } catch (err) {
       toast.error(extractErrorMessage(err));
     }
   };
 
   const handleVerifyPhone = async () => {
+    const normalized = toNormalizedIndianPhone(phone);
+    if (!normalized) return;
     try {
       const { error } = await supabase.auth.verifyOtp({
-        phone: phone.trim(),
+        phone: normalized,
         token: otp.trim(),
         type: 'phone_change',
       });
       if (error) throw error;
       await supabase
         .from('profiles')
-        .update({ phone_number: phone.trim(), phone_verified: true })
+        .update({ phone_number: normalized, phone_verified: true })
         .eq('id', user.id);
       setOtpPending(false);
       await refreshProfile();
@@ -155,15 +163,14 @@ export function ProfilePage() {
             </Badge>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="profile-phone">Mobile Number (E.164 format)</Label>
-            <div className="flex gap-2">
-              <Input
+            <Label htmlFor="profile-phone">Mobile Number (India +91)</Label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <PhoneInput
                 id="profile-phone"
-                placeholder="+919876543210"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={setPhone}
               />
-              <Button type="button" variant="outline" onClick={handleEnrollPhone}>
+              <Button type="button" variant="outline" onClick={handleEnrollPhone} className="shrink-0">
                 Send OTP
               </Button>
             </div>
@@ -202,8 +209,8 @@ export function ProfilePage() {
           </Button>
         </div>
 
-        {/* iOS Install Instructions */}
-        <IosInstallInstructionsCard />
+        {/* Install App & iOS Guide */}
+        <InstallAppSection />
       </div>
     </AppShell>
   );
