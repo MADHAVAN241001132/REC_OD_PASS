@@ -23,6 +23,8 @@ import { cn } from '@/lib/utils';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+type ViewFitMode = 'fit-page' | 'fit-width' | 'actual';
+
 export function ProofDocumentViewer({
   open,
   onOpenChange,
@@ -40,6 +42,7 @@ export function ProofDocumentViewer({
   file?: File | null;
   onViewed?: () => void;
 }) {
+  const [fitMode, setFitMode] = useState<ViewFitMode>('fit-page');
   const [zoom, setZoom] = useState(1);
   const [fullScreen, setFullScreen] = useState(false);
   const [numPages, setNumPages] = useState(0);
@@ -47,7 +50,10 @@ export function ProofDocumentViewer({
   const [loading, setLoading] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
+  const [containerSize, setContainerSize] = useState({ width: 680, height: 460 });
+  const [imgNatural, setImgNatural] = useState<{ width: number; height: number } | null>(null);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const onViewedRef = useRef(onViewed);
   onViewedRef.current = onViewed;
@@ -56,7 +62,29 @@ export function ProofDocumentViewer({
   const isPdf =
     mimeType?.toLowerCase().includes('pdf') || fileName.toLowerCase().endsWith('.pdf');
 
-  // Reset per-open notification guard
+  // Observe available viewport size inside preview area (works on desktop, tablet, mobile & fullscreen)
+  useEffect(() => {
+    if (!open) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setContainerSize({
+          width: Math.max(200, Math.floor(rect.width - 24)),
+          height: Math.max(200, Math.floor(rect.height - 24)),
+        });
+      }
+    };
+
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open, fullScreen]);
+
+  // Reset per-open state
   useEffect(() => {
     if (!open) {
       viewedNotifiedRef.current = false;
@@ -64,10 +92,12 @@ export function ProofDocumentViewer({
       setPageNumber(1);
       setNumPages(0);
       setZoom(1);
+      setFitMode('fit-page');
+      setImgNatural(null);
     }
   }, [open, url, file]);
 
-  // Load PDF document via PDF.js (local File bytes or private Supabase signed URL)
+  // Load PDF document via PDF.js
   useEffect(() => {
     if (!open || !isPdf || (!url && !file)) {
       setPdfDoc(null);
@@ -113,7 +143,7 @@ export function ProofDocumentViewer({
     };
   }, [open, isPdf, url, file]);
 
-  // Render active PDF page onto canvas and notify onViewed ONLY after render succeeds
+  // Render active PDF page with Fit-to-Page / Fit-to-Width / Actual Size scaling
   useEffect(() => {
     if (!open || !isPdf || !pdfDoc || !canvasRef.current) return;
 
@@ -126,8 +156,22 @@ export function ProofDocumentViewer({
       try {
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled || !canvasRef.current) return;
+
+        const base = page.getViewport({ scale: 1 });
+        let autoScale = 1;
+        if (fitMode === 'fit-page') {
+          autoScale = Math.min(
+            containerSize.width / base.width,
+            containerSize.height / base.height,
+          );
+        } else if (fitMode === 'fit-width') {
+          autoScale = containerSize.width / base.width;
+        } else {
+          autoScale = 1;
+        }
+        const effectiveScale = Math.max(0.2, autoScale * zoom);
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = page.getViewport({ scale: 1.35 * zoom });
+        const viewport = page.getViewport({ scale: effectiveScale });
         const canvas = canvasRef.current;
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Canvas 2D context unavailable.');
@@ -160,9 +204,13 @@ export function ProofDocumentViewer({
         renderTask.cancel();
       }
     };
-  }, [open, isPdf, pdfDoc, pageNumber, zoom]);
+  }, [open, isPdf, pdfDoc, pageNumber, zoom, fitMode, containerSize.width, containerSize.height]);
 
-  const handleImageLoad = () => {
+  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setImgNatural({ width: img.naturalWidth, height: img.naturalHeight });
+    }
     setRenderError(null);
     if (!viewedNotifiedRef.current) {
       viewedNotifiedRef.current = true;
@@ -170,46 +218,109 @@ export function ProofDocumentViewer({
     }
   };
 
+  const getImageDisplayStyle = (): React.CSSProperties => {
+    if (!imgNatural) {
+      return { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' };
+    }
+    let scale = 1;
+    if (fitMode === 'fit-page') {
+      scale = Math.min(
+        containerSize.width / imgNatural.width,
+        containerSize.height / imgNatural.height,
+      );
+    } else if (fitMode === 'fit-width') {
+      scale = containerSize.width / imgNatural.width;
+    } else {
+      scale = 1;
+    }
+    const finalScale = Math.max(0.1, scale * zoom);
+    return {
+      width: `${Math.round(imgNatural.width * finalScale)}px`,
+      height: `${Math.round(imgNatural.height * finalScale)}px`,
+      maxWidth: 'none',
+      maxHeight: 'none',
+    };
+  };
+
+  const applyFitMode = (mode: ViewFitMode) => {
+    setFitMode(mode);
+    setZoom(1);
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          'flex flex-col gap-3',
-          fullScreen ? 'max-w-[96vw] h-[92vh]' : 'max-w-3xl max-h-[88vh]',
+          'flex flex-col gap-2.5 p-4 sm:p-6',
+          fullScreen
+            ? 'w-[98vw] max-w-[98vw] h-[94vh] max-h-[94vh]'
+            : 'w-[95vw] max-w-4xl h-[86vh] max-h-[86vh]',
         )}
       >
-        <DialogHeader>
-          <DialogTitle className="truncate pr-8">
+        <DialogHeader className="shrink-0">
+          <DialogTitle className="truncate pr-8 text-sm sm:text-base">
             {fileName || 'Supporting Document Preview'}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-xs">
             {isPdf ? 'PDF Document Viewer (PDF.js)' : 'Image Document Viewer'}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border-subtle py-2">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-y border-border-subtle py-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-              aria-label="Zoom out"
+              variant={fitMode === 'fit-page' ? 'default' : 'outline'}
+              className="h-8 px-2.5 text-xs"
+              onClick={() => applyFitMode('fit-page')}
             >
-              <ZoomOut className="h-4 w-4" />
+              Fit to Page
             </Button>
-            <span className="text-xs font-bold px-1.5 min-w-[44px] text-center">
-              {Math.round(zoom * 100)}%
-            </span>
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
-              aria-label="Zoom in"
+              variant={fitMode === 'fit-width' ? 'default' : 'outline'}
+              className="h-8 px-2.5 text-xs"
+              onClick={() => applyFitMode('fit-width')}
             >
-              <ZoomIn className="h-4 w-4" />
+              Fit to Width
             </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={fitMode === 'actual' ? 'default' : 'outline'}
+              className="h-8 px-2.5 text-xs"
+              onClick={() => applyFitMode('actual')}
+            >
+              Actual Size
+            </Button>
+
+            <div className="flex items-center gap-1 ml-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 w-8 p-0"
+                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                aria-label="Zoom out"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </Button>
+              <span className="text-xs font-bold px-1 min-w-[40px] text-center">
+                {Math.round(zoom * 100)}%
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 w-8 p-0"
+                onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                aria-label="Zoom in"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </Button>
+            </div>
 
             {isPdf && numPages > 0 && (
               <div className="flex items-center gap-1 ml-1">
@@ -217,24 +328,26 @@ export function ProofDocumentViewer({
                   type="button"
                   size="sm"
                   variant="outline"
+                  className="h-8 w-8 p-0"
                   disabled={pageNumber <= 1}
                   onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
                   aria-label="Previous page"
                 >
-                  <ChevronLeft className="h-4 w-4" />
+                  <ChevronLeft className="h-3.5 w-3.5" />
                 </Button>
                 <span className="text-xs font-semibold px-1.5">
-                  Page {pageNumber} / {numPages}
+                  {pageNumber} / {numPages}
                 </span>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
+                  className="h-8 w-8 p-0"
                   disabled={pageNumber >= numPages}
                   onClick={() => setPageNumber((p) => Math.min(numPages, p + 1))}
                   aria-label="Next page"
                 >
-                  <ChevronRight className="h-4 w-4" />
+                  <ChevronRight className="h-3.5 w-3.5" />
                 </Button>
               </div>
             )}
@@ -243,9 +356,10 @@ export function ProofDocumentViewer({
               type="button"
               size="sm"
               variant="outline"
+              className="h-8 px-2.5 text-xs"
               onClick={() => setFullScreen((f) => !f)}
             >
-              {fullScreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              {fullScreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
               <span className="hidden sm:inline">{fullScreen ? 'Exit Full Screen' : 'Full Screen'}</span>
             </Button>
           </div>
@@ -258,53 +372,58 @@ export function ProofDocumentViewer({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#681B91] text-white px-3 py-1.5 text-xs font-bold"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-3.5 w-3.5" />
               <span>Download</span>
             </a>
           )}
         </div>
 
-        <div className="relative flex-1 min-h-[340px] overflow-auto rounded-xl border border-border-subtle bg-surface-container-low flex items-center justify-center p-3">
-          {!url && !file ? (
-            <p className="text-xs text-text-muted">Loading document preview...</p>
-          ) : renderError ? (
-            <div className="text-center space-y-2 p-4">
-              <p className="text-xs font-semibold text-status-rejected">{renderError}</p>
-              {url && (
-                <a
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#681B91] text-white px-3 py-1.5 text-xs font-bold"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Open / Download File
-                </a>
-              )}
-            </div>
-          ) : isPdf ? (
-            <div className="flex flex-col items-center justify-center min-w-full">
-              {loading && (
-                <div className="flex items-center gap-2 text-xs text-primary font-semibold py-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Rendering PDF page...</span>
-                </div>
-              )}
-              <canvas
-                ref={canvasRef}
-                className="rounded-lg bg-white shadow-sm max-w-full h-auto"
+        <div
+          ref={containerRef}
+          className="relative flex-1 min-h-0 overflow-auto rounded-xl border border-border-subtle bg-surface-container-low p-3"
+        >
+          <div className="min-h-full min-w-full flex items-center justify-center">
+            {!url && !file ? (
+              <p className="text-xs text-text-muted">Loading document preview...</p>
+            ) : renderError ? (
+              <div className="text-center space-y-2 p-4">
+                <p className="text-xs font-semibold text-status-rejected">{renderError}</p>
+                {url && (
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#681B91] text-white px-3 py-1.5 text-xs font-bold"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Open / Download File
+                  </a>
+                )}
+              </div>
+            ) : isPdf ? (
+              <div className="flex flex-col items-center justify-center">
+                {loading && (
+                  <div className="flex items-center gap-2 text-xs text-primary font-semibold py-2">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Rendering PDF page...</span>
+                  </div>
+                )}
+                <canvas
+                  ref={canvasRef}
+                  className="rounded-lg bg-white shadow-sm block shrink-0"
+                />
+              </div>
+            ) : (
+              <img
+                src={url ?? ''}
+                alt={fileName}
+                onLoad={handleImageLoad}
+                onError={() => setRenderError('Unable to render image preview.')}
+                style={getImageDisplayStyle()}
+                className="rounded-lg shadow-sm block shrink-0"
               />
-            </div>
-          ) : (
-            <img
-              src={url ?? ''}
-              alt={fileName}
-              onLoad={handleImageLoad}
-              onError={() => setRenderError('Unable to render image preview.')}
-              style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
-              className="max-h-full max-w-full object-contain transition-transform"
-            />
-          )}
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

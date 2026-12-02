@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import * as XLSX from 'xlsx';
 import type { ImportDatasetType } from '@/types/domain';
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
@@ -188,26 +189,33 @@ export async function parseUploadedSpreadsheet(
     return parseCsvText(text);
   }
   if (ext === 'xlsx' || ext === 'xls') {
-    const wb = new ExcelJS.Workbook();
     const buf = await file.arrayBuffer();
-    await wb.xlsx.load(buf);
-    const ws = wb.worksheets[0];
-    if (!ws) return { headers: [], rows: [] };
-    const headers: string[] = [];
+    const workbook = XLSX.read(buf, { type: 'array', raw: false });
+    const firstSheetName = workbook.SheetNames[0];
+    if (!firstSheetName) return { headers: [], rows: [] };
+    const sheet = workbook.Sheets[firstSheetName];
+    if (!sheet) return { headers: [], rows: [] };
+
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: '',
+      blankrows: false,
+    });
+    if (matrix.length === 0) return { headers: [], rows: [] };
+
+    const headers = (matrix[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
     const rows: Array<Record<string, string>> = [];
-    ws.eachRow((row, rowNumber) => {
-      const values = (row.values as Array<unknown>).slice(1).map((v) => String(v ?? '').trim());
-      if (rowNumber === 1) {
-        headers.push(...values.map((h) => h.toLowerCase()));
-      } else if (values.some((v) => v.length > 0)) {
+    for (let i = 1; i < matrix.length; i++) {
+      const values = (matrix[i] ?? []).map((v) => String(v ?? '').trim());
+      if (values.some((v) => v.length > 0)) {
         const obj: Record<string, string> = {};
         headers.forEach((h, idx) => {
           if (h) obj[h] = values[idx] ?? '';
         });
         rows.push(obj);
       }
-    });
-    return { headers, rows };
+    }
+    return { headers: headers.filter(Boolean), rows };
   }
   throw new Error('Unsupported spreadsheet format. Upload XLSX, XLS, or CSV.');
 }

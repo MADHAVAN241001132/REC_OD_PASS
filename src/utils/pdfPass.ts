@@ -23,25 +23,76 @@ export function buildVerificationUrl(passIdOrToken: string): string {
   return `${PUBLIC_APP_URL}/verify/${encodeURIComponent(passIdOrToken.trim())}`;
 }
 
+const REC_LOGO_ASPECT = 198 / 82; // Official rec-logo.png natural aspect ratio
+
+async function renderRecHeader(
+  doc: jsPDF,
+  options: {
+    subtitle: string;
+    rightTag?: string;
+    compact?: boolean;
+  },
+): Promise<number> {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const headerH = options.compact ? 24 : 26;
+  const logoDataUrl = await loadRecLogoDataUrl();
+
+  doc.setFillColor(104, 27, 145); // #681B91
+  doc.rect(0, 0, pageWidth, headerH, 'F');
+  doc.setFillColor(233, 185, 73); // #E9B949
+  doc.rect(0, headerH, pageWidth, 1.8, 'F');
+
+  let textX = 12;
+  if (logoDataUrl) {
+    const boxH = options.compact ? 15 : 17;
+    const logoH = options.compact ? 11.5 : 13;
+    const logoW = logoH * REC_LOGO_ASPECT;
+    const boxW = logoW + 5;
+    const boxX = 8;
+    const boxY = (headerH - boxH) / 2;
+
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(233, 185, 73);
+    doc.setLineWidth(0.4);
+    doc.roundedRect(boxX, boxY, boxW, boxH, 2, 2, 'FD');
+    doc.addImage(
+      logoDataUrl,
+      'PNG',
+      boxX + (boxW - logoW) / 2,
+      boxY + (boxH - logoH) / 2,
+      logoW,
+      logoH,
+    );
+    textX = boxX + boxW + 5;
+  }
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(options.compact ? 11.5 : 13.5);
+  doc.text('RAJALAKSHMI ENGINEERING COLLEGE', textX, options.compact ? 10.5 : 11.5);
+
+  doc.setFontSize(options.compact ? 8.5 : 10);
+  doc.setTextColor(233, 185, 73);
+  doc.text(options.subtitle, textX, options.compact ? 17.5 : 19);
+
+  if (options.rightTag) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text(options.rightTag, pageWidth - 10, options.compact ? 17.5 : 19, { align: 'right' });
+  }
+
+  return headerH + 1.8;
+}
+
 export async function generateDigitalPassPdf(pass: OdPass): Promise<void> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  // REC Royal Purple top band + Golden Yellow accent strip
-  doc.setFillColor(104, 27, 145); // #681B91
-  doc.rect(0, 0, pageWidth, 28, 'F');
-  doc.setFillColor(233, 185, 73); // #E9B949
-  doc.rect(0, 28, pageWidth, 2, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('RAJALAKSHMI ENGINEERING COLLEGE', pageWidth / 2, 11, { align: 'center' });
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'normal');
-  doc.text('PassProof — Official On-Duty (OD) Digital Pass', pageWidth / 2, 18, { align: 'center' });
-  doc.setFont('helvetica', 'bold');
-  doc.text(`PASS ID: ${pass.pass_id}`, pageWidth / 2, 24, { align: 'center' });
+  const headerBottom = await renderRecHeader(doc, {
+    subtitle: `Official On-Duty (OD) Digital Pass • ${pass.pass_id}`,
+    compact: true,
+  });
 
   // Student & OD details box
   doc.setTextColor(37, 37, 37);
@@ -76,7 +127,7 @@ export async function generateDigitalPassPdf(pass: OdPass): Promise<void> {
   ];
 
   autoTable(doc, {
-    startY: 36,
+    startY: headerBottom + 5,
     margin: { left: 10, right: 10 },
     body: rows,
     theme: 'grid',
@@ -116,27 +167,18 @@ export async function generateDigitalPassPdf(pass: OdPass): Promise<void> {
   doc.save(`${pass.pass_id}.pdf`);
 }
 
-export function generateOdReportPdf(
+export async function generateOdReportPdf(
   title: string,
   headers: string[],
   rows: string[][],
   filename = 'passproof_od_report.pdf',
-): void {
+): Promise<void> {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const pageWidth = doc.internal.pageSize.getWidth();
-
-  doc.setFillColor(104, 27, 145);
-  doc.rect(0, 0, pageWidth, 20, 'F');
-  doc.setFillColor(233, 185, 73);
-  doc.rect(0, 20, pageWidth, 1.5, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.text(`Rajalakshmi Engineering College — ${title}`, 14, 12);
+  const headerBottom = await renderRecHeader(doc, { subtitle: title });
 
   autoTable(doc, {
-    startY: 26,
+    startY: headerBottom + 5,
+    showHead: 'everyPage',
     head: [headers],
     body: rows,
     styles: { fontSize: 8, cellPadding: 2 },
@@ -195,30 +237,13 @@ export async function generatePeriodWiseOdPdf(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const logoDataUrl = await loadRecLogoDataUrl();
-
-  // Header band
-  doc.setFillColor(104, 27, 145); // #681B91
-  doc.rect(0, 0, pageWidth, 26, 'F');
-  doc.setFillColor(233, 185, 73); // #E9B949
-  doc.rect(0, 26, pageWidth, 1.8, 'F');
-
-  if (logoDataUrl) {
-    doc.addImage(logoDataUrl, 'PNG', 10, 4, 18, 18);
-  }
-
-  const textX = logoDataUrl ? 32 : 12;
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.text('RAJALAKSHMI ENGINEERING COLLEGE', textX, 11);
-  doc.setFontSize(10.5);
-  doc.setTextColor(233, 185, 73);
-  doc.text('Period-Wise Approved OD Report', textX, 18);
+  const headerBottom = await renderRecHeader(doc, {
+    subtitle: 'Period-Wise Approved OD Report',
+  });
 
   // Metadata summary table
   autoTable(doc, {
-    startY: 32,
+    startY: headerBottom + 4,
     margin: { left: 10, right: 10 },
     theme: 'grid',
     styles: { fontSize: 8.5, cellPadding: 2.2, textColor: [37, 37, 37] },

@@ -64,6 +64,8 @@ export function AhodDashboard() {
             to="/ahod/pending"
             count={pending.length}
             countLabel="pending"
+            pendingCount={pending.length}
+            primaryEmphasis
           />
           <FeatureCard
             title="Approved Records"

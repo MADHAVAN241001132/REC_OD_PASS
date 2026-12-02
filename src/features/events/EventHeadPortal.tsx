@@ -113,7 +113,6 @@ export function EventHeadDashboard() {
             description="Schedule an institutional event and define OD date/time."
             icon={FilePlus2}
             to="/event-head/create"
-            primaryEmphasis
           />
           <FeatureCard
             title="My Events"
@@ -130,6 +129,8 @@ export function EventHeadDashboard() {
             to="/event-head/retrospective"
             count={(odsQuery.data ?? []).filter((o) => o.status === 'pending_event_head').length}
             countLabel="pending"
+            pendingCount={(odsQuery.data ?? []).filter((o) => o.status === 'pending_event_head').length}
+            primaryEmphasis
           />
           <FeatureCard
             title="Approval Tracking"

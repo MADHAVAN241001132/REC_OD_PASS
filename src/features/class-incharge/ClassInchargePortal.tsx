@@ -140,6 +140,8 @@ export function ClassInchargeDashboard() {
             to="/class-incharge/pending"
             count={pendingQueue.length}
             countLabel="pending"
+            pendingCount={pendingQueue.length}
+            primaryEmphasis
           />
           <FeatureCard
             title="Class Students"
