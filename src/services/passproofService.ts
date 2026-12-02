@@ -158,7 +158,7 @@ export async function fetchOdApplications(options?: {
       students(full_name, roll_no, year_of_study, section),
       departments(name),
       classes(display_name),
-      od_passes(*),
+      od_passes(*, hod_signatures(storage_path)),
       od_attachments(*)
     `)
     .order('created_at', { ascending: false });
@@ -172,13 +172,37 @@ export async function fetchOdApplications(options?: {
   const { data, error } = await q;
   if (error) throw error;
 
-  return (data ?? []).map((row) => {
-    const r = row as Record<string, unknown>;
+  const rows = (data ?? []) as Array<Record<string, unknown>>;
+
+  // Batch-resolve signed HOD signature URLs once per unique storage_path
+  const sigPaths = Array.from(
+    new Set(
+      rows
+        .flatMap((r) => {
+          const passes = r.od_passes as Array<Record<string, unknown>> | Record<string, unknown> | null;
+          const p = Array.isArray(passes) ? passes[0] : passes;
+          const hs = p?.hod_signatures as { storage_path?: string } | null;
+          return hs?.storage_path ? [hs.storage_path] : [];
+        }),
+    ),
+  );
+  const sigUrlMap = new Map<string, string>();
+  await Promise.all(
+    sigPaths.map(async (sp) => {
+      const url = await createSignedHodSignatureUrl(sp).catch(() => null);
+      if (url) sigUrlMap.set(sp, url);
+    }),
+  );
+
+  return rows.map((row) => {
+    const r = row;
     const st = r.students as { full_name?: string; roll_no?: string; year_of_study?: number } | null;
     const dept = r.departments as { name?: string } | null;
     const cls = r.classes as { display_name?: string } | null;
-    const passes = r.od_passes as OdPass[] | OdPass | null;
-    const passObj = Array.isArray(passes) ? passes[0] ?? null : passes;
+    const passes = r.od_passes as Array<Record<string, unknown>> | Record<string, unknown> | null;
+    const passRaw = Array.isArray(passes) ? passes[0] ?? null : passes;
+    const sigStoragePath = (passRaw?.hod_signatures as { storage_path?: string } | null)?.storage_path;
+    const passObj = passRaw as OdPass | null;
 
     return {
       ...(r as unknown as OdApplication),
@@ -194,6 +218,9 @@ export async function fetchOdApplications(options?: {
             roll_no: st?.roll_no,
             department_name: dept?.name,
             year_of_study: st?.year_of_study,
+            hod_signature_url:
+              passObj.hod_signature_url ??
+              (sigStoragePath ? sigUrlMap.get(sigStoragePath) ?? null : null),
           }
         : null,
       attachments: (r.od_attachments as OdApplication['attachments']) ?? [],

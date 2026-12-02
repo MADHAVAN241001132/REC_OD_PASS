@@ -1,6 +1,9 @@
+import { useEffect, useState } from 'react';
 import {
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   Eye,
@@ -16,6 +19,7 @@ import { RECLogo } from '@/components/shared/RECLogo';
 import { ReviewerTimeline } from '@/components/shared/ReviewerTimeline';
 import { computePassValidity } from '@/utils/passValidity';
 import { buildVerificationUrl } from '@/utils/pdfPass';
+import { processTransparentSignature } from '@/utils/signatureImage';
 import { formatDateReadable, formatTime12h, cn } from '@/lib/utils';
 import type { OdApplication, OdPass, TimetablePeriod } from '@/types/domain';
 
@@ -28,6 +32,7 @@ export function ODApplicationCard({
   onViewDetails?: () => void;
   actions?: React.ReactNode;
 }) {
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const dateText =
     od.start_date === od.end_date
       ? formatDateReadable(od.start_date)
@@ -81,14 +86,32 @@ export function ODApplicationCard({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-surface-container">
-        {onViewDetails && (
-          <Button variant="ghost" size="sm" onClick={onViewDetails}>
-            <Eye className="h-4 w-4" />
-            Details
+        <div className="flex items-center gap-1.5">
+          {onViewDetails && (
+            <Button variant="ghost" size="sm" onClick={onViewDetails}>
+              <Eye className="h-4 w-4" />
+              Details
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setTimelineOpen((v) => !v)}
+          >
+            <Clock className="h-3.5 w-3.5" />
+            <span>Timeline</span>
+            {timelineOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </Button>
-        )}
+        </div>
         <div className="flex flex-wrap items-center gap-2 ml-auto">{actions}</div>
       </div>
+
+      {timelineOpen && (
+        <div className="pt-2">
+          <ReviewerTimeline od={od} />
+        </div>
+      )}
     </div>
   );
 }
@@ -274,6 +297,22 @@ export function DigitalPassCard({
     endTime: pass.end_time,
     isRevoked: pass.is_revoked,
   });
+  const [cleanSigUrl, setCleanSigUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!pass.hod_signature_url) {
+      setCleanSigUrl(null);
+      return;
+    }
+    void processTransparentSignature(pass.hod_signature_url).then((res) => {
+      if (active) setCleanSigUrl(res?.dataUrl ?? pass.hod_signature_url ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pass.hod_signature_url]);
+
   const verifyUrl = buildVerificationUrl(pass.pass_id || pass.verification_token);
 
   return (
@@ -353,26 +392,29 @@ export function DigitalPassCard({
               {formatTime12h(pass.start_time)} – {formatTime12h(pass.end_time)}
             </span>
           </div>
-          <div className="col-span-2 rounded-lg bg-surface-container-low p-2.5 flex items-center justify-between gap-3">
-            <div>
-              <span className="block text-[10px] uppercase text-text-muted">HOD Digital Authorization</span>
-              <span className="font-bold text-text-primary">{pass.hod_name}</span>
+          <div className="col-span-2 rounded-lg bg-surface-container-low p-3 space-y-1.5">
+            <span className="block text-[10px] uppercase text-text-muted">HOD Digital Authorization</span>
+            {(cleanSigUrl || pass.hod_signature_url) && (
+              <div className="pt-1 pb-0.5">
+                <img
+                  src={cleanSigUrl || pass.hod_signature_url || ''}
+                  alt="HOD Digital Signature"
+                  className="h-12 w-auto max-w-[180px] object-contain"
+                />
+              </div>
+            )}
+            <div className="border-t border-border-subtle/70 pt-1.5">
+              <span className="font-bold text-text-primary block">{pass.hod_name}</span>
               {pass.hod_designation && (
                 <span className="block text-[11px] text-text-muted">{pass.hod_designation}</span>
               )}
-              {pass.approval_reference && (
-                <span className="block font-mono text-[10px] text-text-muted">
-                  Ref: {pass.approval_reference}
-                </span>
-              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-text-muted mt-0.5">
+                <span>Approved: {formatDateReadable(pass.approved_at.slice(0, 10))}</span>
+                {pass.approval_reference && (
+                  <span className="font-mono">Ref: {pass.approval_reference}</span>
+                )}
+              </div>
             </div>
-            {pass.hod_signature_url && (
-              <img
-                src={pass.hod_signature_url}
-                alt="HOD Digital Signature"
-                className="h-10 w-auto max-w-[110px] object-contain bg-white rounded border border-border-subtle px-1.5 py-0.5"
-              />
-            )}
           </div>
         </div>
 

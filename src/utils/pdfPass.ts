@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import type { OdPass } from '@/types/domain';
+import { processTransparentSignature } from '@/utils/signatureImage';
 import { formatDateReadable, formatTime12h } from '@/lib/utils';
 
 const DEFAULT_PRODUCTION_URL = 'https://rec-od-pass.vercel.app';
@@ -149,20 +150,93 @@ export async function generateDigitalPassPdf(pass: OdPass): Promise<void> {
     color: { dark: '#252525', light: '#FFFFFF' },
   });
 
-  const qrSize = 36;
-  const qrX = (pageWidth - qrSize) / 2;
-  const qrY = Math.min(afterTableY + 6, 158);
+  const processedSig = pass.hod_signature_url
+    ? await processTransparentSignature(pass.hod_signature_url)
+    : null;
 
-  doc.setDrawColor(233, 185, 73);
-  doc.setLineWidth(0.7);
-  doc.rect(qrX - 2, qrY - 2, qrSize + 4, qrSize + 4);
-  doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
+  const blockY = Math.min(afterTableY + 6, 152);
+  const qrSize = 34;
 
-  doc.setFontSize(7.5);
-  doc.setTextColor(110, 110, 110);
-  doc.text('Scan QR code to verify live status on PassProof', pageWidth / 2, qrY + qrSize + 6, {
-    align: 'center',
-  });
+  if (processedSig) {
+    // Left column: QR Verification Code; Right column: Transparent HOD Signature above Name/Designation/Date/Ref
+    const qrX = 14;
+    doc.setDrawColor(233, 185, 73);
+    doc.setLineWidth(0.7);
+    doc.rect(qrX - 1.5, blockY - 1.5, qrSize + 3, qrSize + 3);
+    doc.addImage(qrDataUrl, 'PNG', qrX, blockY, qrSize, qrSize);
+
+    doc.setFontSize(7);
+    doc.setTextColor(110, 110, 110);
+    doc.text('Scan QR to verify live status', qrX + qrSize / 2, blockY + qrSize + 5, {
+      align: 'center',
+    });
+
+    const sigBoxX = 60;
+    const sigBoxW = pageWidth - sigBoxX - 12;
+    const maxSigH = 15;
+    const maxSigW = Math.min(46, sigBoxW);
+    const ratio = processedSig.width / processedSig.height;
+    let drawW = maxSigH * ratio;
+    let drawH = maxSigH;
+    if (drawW > maxSigW) {
+      drawW = maxSigW;
+      drawH = drawW / ratio;
+    }
+
+    doc.addImage(
+      processedSig.dataUrl,
+      'PNG',
+      sigBoxX + (sigBoxW - drawW) / 2,
+      blockY + (maxSigH - drawH) / 2,
+      drawW,
+      drawH,
+    );
+
+    const lineY = blockY + maxSigH + 2;
+    doc.setDrawColor(180, 180, 180);
+    doc.setLineWidth(0.3);
+    doc.line(sigBoxX + 6, lineY, pageWidth - 18, lineY);
+
+    const centerSigX = sigBoxX + sigBoxW / 2;
+    doc.setTextColor(37, 37, 37);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(pass.hod_name || 'Head of Department', centerSigX, lineY + 4.5, { align: 'center' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(90, 90, 90);
+    if (pass.hod_designation) {
+      doc.text(pass.hod_designation, centerSigX, lineY + 8.5, { align: 'center' });
+    }
+    doc.text(
+      `Approved: ${formatDateReadable(pass.approved_at.slice(0, 10))}`,
+      centerSigX,
+      lineY + (pass.hod_designation ? 12.5 : 8.5),
+      { align: 'center' },
+    );
+    if (pass.approval_reference) {
+      doc.setFontSize(6.8);
+      doc.text(
+        `Ref: ${pass.approval_reference}`,
+        centerSigX,
+        lineY + (pass.hod_designation ? 16.5 : 12.5),
+        { align: 'center' },
+      );
+    }
+  } else {
+    const qrX = (pageWidth - qrSize) / 2;
+    doc.setDrawColor(233, 185, 73);
+    doc.setLineWidth(0.7);
+    doc.rect(qrX - 2, blockY - 2, qrSize + 4, qrSize + 4);
+    doc.addImage(qrDataUrl, 'PNG', qrX, blockY, qrSize, qrSize);
+
+    doc.setFontSize(7.5);
+    doc.setTextColor(110, 110, 110);
+    doc.text('Scan QR code to verify live status on PassProof', pageWidth / 2, blockY + qrSize + 6, {
+      align: 'center',
+    });
+  }
 
   doc.save(`${pass.pass_id}.pdf`);
 }

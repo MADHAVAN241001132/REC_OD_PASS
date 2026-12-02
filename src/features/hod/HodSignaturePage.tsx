@@ -12,6 +12,7 @@ import { CardSkeleton } from '@/components/shared/cards';
 import { MAX_SIGNATURE_SIZE_BYTES } from '@/lib/constants';
 import { fetchActiveHodSignature } from '@/services/passproofService';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
+import { processTransparentSignature } from '@/utils/signatureImage';
 import { extractErrorMessage, formatDateTimeIST } from '@/lib/utils';
 
 export function HodSignaturePage() {
@@ -103,13 +104,15 @@ export function HodSignaturePage() {
     if (!user) return;
     setSaving(true);
     try {
-      const ext = method === 'uploaded' && uploadFile?.type === 'image/jpeg' ? 'jpg' : 'png';
+      const processed = await processTransparentSignature(blob);
+      const finalBlob = processed?.blob ?? blob;
+      const ext = processed ? 'png' : method === 'uploaded' && uploadFile?.type === 'image/jpeg' ? 'jpg' : 'png';
       const storagePath = `${user.id}/sig_${Date.now()}_${crypto.randomUUID()}.${ext}`;
 
       const { error: upErr } = await supabase.storage
         .from('hod-signatures')
-        .upload(storagePath, blob, {
-          contentType: blob.type || 'image/png',
+        .upload(storagePath, finalBlob, {
+          contentType: finalBlob.type || 'image/png',
           upsert: false,
         });
       if (upErr) throw upErr;
