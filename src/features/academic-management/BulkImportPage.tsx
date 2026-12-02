@@ -101,6 +101,36 @@ export function BulkImportPage() {
     },
   });
 
+  const activeConfigQuery = useQuery({
+    queryKey: ['bulk-import-active-academic-config'],
+    enabled: isSupabaseConfigured,
+    queryFn: async () => {
+      const [ayRes, semRes] = await Promise.all([
+        supabase
+          .from('academic_years')
+          .select('id, label')
+          .eq('is_current', true)
+          .eq('is_archived', false)
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('semesters')
+          .select('id, label, semester_number')
+          .eq('is_current', true)
+          .limit(1)
+          .maybeSingle(),
+      ]);
+      return {
+        academicYear: ayRes.data ?? null,
+        semester: semRes.data ?? null,
+      };
+    },
+  });
+
+  const missingAcademicConfig =
+    !activeConfigQuery.isLoading &&
+    (!activeConfigQuery.data?.academicYear || !activeConfigQuery.data?.semester);
+
   const validateRow = (
     r: Record<string, string>,
     requiredCols: string[],
@@ -285,6 +315,36 @@ export function BulkImportPage() {
       ]}
     >
       <div className="space-y-6">
+        {missingAcademicConfig && (
+          <div
+            role="alert"
+            className="rounded-xl border border-[#FFCDD2] bg-[#FFEBEE] px-4 py-3 text-xs text-[#B71C1C] flex flex-wrap items-center justify-between gap-2"
+          >
+            <span className="font-semibold">
+              Active Academic Year and Semester must be configured before importing academic records.
+            </span>
+            <Link
+              to="/admin/academic"
+              className="rounded-lg bg-[#681B91] text-white px-3 py-1.5 font-bold shrink-0"
+            >
+              Configure in Academic Management
+            </Link>
+          </div>
+        )}
+
+        {!missingAcademicConfig && activeConfigQuery.data?.academicYear && activeConfigQuery.data?.semester && (
+          <div className="rounded-xl border border-primary-container/20 bg-rec-lavender/50 px-4 py-2.5 text-xs text-primary flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Active Configuration:{' '}
+              <strong>{activeConfigQuery.data.academicYear.label}</strong> •{' '}
+              <strong>{activeConfigQuery.data.semester.label}</strong>
+            </span>
+            <Link to="/admin/academic" className="font-bold underline">
+              Manage Academic Year / Semester
+            </Link>
+          </div>
+        )}
+
         {/* Upload & Configuration Panel */}
         <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
