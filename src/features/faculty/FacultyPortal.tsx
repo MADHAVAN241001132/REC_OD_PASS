@@ -35,6 +35,12 @@ import {
   StatCard,
   TimetablePeriodCard,
 } from '@/components/shared/cards';
+import {
+  AdvancedFilters,
+  EMPTY_FILTERS,
+  SearchableSelect,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
 import { QrScannerCard } from '@/features/verification/QrScannerCard';
 import { WeeklyTimetableGrid } from '@/components/shared/WeeklyTimetableGrid';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
@@ -528,11 +534,11 @@ export function FacultyClassSummaryPage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const { dateStr: todayIST } = getISTParts();
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [date, setDate] = useState(todayIST);
   const [subjectFilter, setSubjectFilter] = useState('');
   const [classFilter, setClassFilter] = useState('');
   const [periodNum, setPeriodNum] = useState(searchParams.get('period') ?? '');
-  const [studentSearch, setStudentSearch] = useState('');
 
   const facQuery = useFacultyProfile(user?.id);
   const ttQuery = useQuery({
@@ -588,7 +594,7 @@ export function FacultyClassSummaryPage() {
   );
 
   const filteredRows = useMemo(() => {
-    const q = studentSearch.trim().toLowerCase();
+    const q = filters.search.trim().toLowerCase();
     return (summaryQuery.data ?? []).filter((r) => {
       if (subjectFilter && r.subject_code !== subjectFilter) return false;
       if (classFilter && r.class_name !== classFilter) return false;
@@ -605,7 +611,7 @@ export function FacultyClassSummaryPage() {
       }
       return true;
     });
-  }, [summaryQuery.data, studentSearch, subjectFilter, classFilter]);
+  }, [summaryQuery.data, filters.search, subjectFilter, classFilter]);
 
   const uniqueStudents = useMemo(
     () => new Set(filteredRows.map((r) => r.student_id)).size,
@@ -618,82 +624,88 @@ export function FacultyClassSummaryPage() {
       breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Class Summary' }]}
     >
       <div className="space-y-4">
-        <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <Input
-              placeholder="Search student, roll no, event, pass ID..."
-              value={studentSearch}
-              onChange={(e) => setStudentSearch(e.target.value)}
-              className="w-60 h-11"
-            />
-            <Input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-44 h-11"
-            />
-            <select
-              aria-label="Filter by assigned subject"
-              value={subjectFilter}
-              onChange={(e) => setSubjectFilter(e.target.value)}
-              className="h-11 rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm max-w-xs"
-            >
-              <option value="">All My Subjects</option>
-              {assignedSubjects.map((sub) => (
-                <option key={sub.code} value={sub.code}>
-                  {sub.code} — {sub.name}
-                </option>
-              ))}
-            </select>
-            {classOptions.length > 0 && (
-              <select
-                aria-label="Filter by class"
-                value={classFilter}
-                onChange={(e) => setClassFilter(e.target.value)}
-                className="h-11 rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm"
-              >
-                <option value="">All Classes</option>
-                {classOptions.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            )}
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredRows.length}
+          showDepartment={false}
+          showStatus={false}
+          showAcademicFilters={false}
+          showOdFields={false}
+          placeholder="Search student, roll no, subject, event, pass ID..."
+          extraContent={
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
+                  Date
+                </label>
+                <Input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="h-11 rounded-xl"
+                />
+              </div>
+              <SearchableSelect
+                label="Assigned Subject"
+                value={subjectFilter}
+                onChange={setSubjectFilter}
+                options={[
+                  { value: '', label: 'All My Subjects' },
+                  ...assignedSubjects.map((sub) => ({
+                    value: sub.code,
+                    label: `${sub.code} — ${sub.name}`,
+                  })),
+                ]}
+              />
+              {classOptions.length > 0 && (
+                <SearchableSelect
+                  label="Class"
+                  value={classFilter}
+                  onChange={setClassFilter}
+                  options={[
+                    { value: '', label: 'All Classes' },
+                    ...classOptions.map((c) => ({ value: c, label: c })),
+                  ]}
+                />
+              )}
+            </div>
+          }
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="lavender">
+              {uniqueStudents} Unique Student(s) on HOD-Approved OD
+            </Badge>
             {periodNum && (
               <Button type="button" size="sm" variant="ghost" onClick={() => setPeriodNum('')}>
                 Clear Period P{periodNum}
               </Button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="lavender">
-              {uniqueStudents} Unique Student(s) on HOD-Approved OD
-            </Badge>
-            {filteredRows.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  exportRecordsToCsv(
-                    `faculty_class_summary_${date}.csv`,
-                    filteredRows.map((r) => ({
-                      roll_no: r.roll_no,
-                      student_name: r.student_name,
-                      class_name: r.class_name,
-                      period: r.period_number,
-                      subject: `${r.subject_code} ${r.subject_name}`,
-                      pass_id: r.pass_id,
-                      validity: r.validity,
-                    })),
-                  )
-                }
-              >
-                Export CSV
-              </Button>
-            )}
-          </div>
+          {filteredRows.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                exportRecordsToCsv(
+                  `faculty_class_summary_${date}.csv`,
+                  filteredRows.map((r) => ({
+                    roll_no: r.roll_no,
+                    student_name: r.student_name,
+                    class_name: r.class_name,
+                    period: r.period_number,
+                    subject: `${r.subject_code} ${r.subject_name}`,
+                    pass_id: r.pass_id,
+                    validity: r.validity,
+                  })),
+                )
+              }
+            >
+              Export CSV
+            </Button>
+          )}
         </div>
 
         {summaryQuery.isLoading ? (

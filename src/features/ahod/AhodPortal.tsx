@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   CheckSquare,
   GraduationCap,
-  Search,
   ShieldAlert,
   ShieldCheck,
   User,
@@ -15,7 +14,6 @@ import {
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -384,7 +382,7 @@ export function AhodStudentsPage() {
   const ahodRole = user?.roles.find((r) => r.role === 'ahod');
   const ahodDeptId = ahodRole?.department_id ?? undefined;
   const ahodDeptName = ahodRole?.department_name ?? undefined;
-  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const studentsQuery = useQuery({
     queryKey: ['ahod-students', ahodDeptId],
     enabled: isSupabaseConfigured,
@@ -392,16 +390,18 @@ export function AhodStudentsPage() {
   });
 
   const filteredStudents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = studentsQuery.data ?? [];
-    if (!q) return list;
-    return list.filter(
-      (st) =>
+    const q = filters.search.trim().toLowerCase();
+    return (studentsQuery.data ?? []).filter((st) => {
+      if (filters.yearOfStudy && String(st.year_of_study ?? '') !== filters.yearOfStudy) return false;
+      if (filters.section && !(st.section ?? '').toUpperCase().includes(filters.section.toUpperCase())) return false;
+      if (!q) return true;
+      return (
         st.full_name.toLowerCase().includes(q) ||
         st.roll_no.toLowerCase().includes(q) ||
-        (st.class_name ?? '').toLowerCase().includes(q),
-    );
-  }, [studentsQuery.data, search]);
+        (st.class_name ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [studentsQuery.data, filters]);
 
   return (
     <AppShell
@@ -409,22 +409,17 @@ export function AhodStudentsPage() {
       breadcrumbs={[{ label: 'AHOD', to: '/ahod/dashboard' }, { label: 'Students' }]}
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-white p-3 shadow-rec-card">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search student by name, roll no, or class..."
-              className="pl-9"
-            />
-          </div>
-          {ahodDeptName && (
-            <span className="rounded-full bg-[#F3E8FA] px-3 py-1 text-xs font-bold text-[#681B91]">
-              {ahodDeptName}
-            </span>
-          )}
-        </div>
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredStudents.length}
+          showDepartment={false}
+          lockedDepartmentName={ahodDeptName}
+          showStatus={false}
+          showAcademicFilters
+          showOdFields={false}
+          placeholder="Search student by name, roll no, or class..."
+        />
         {studentsQuery.isLoading ? (
           <CardSkeleton count={6} />
         ) : (

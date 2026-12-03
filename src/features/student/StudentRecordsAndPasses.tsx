@@ -25,6 +25,7 @@ import {
 import {
   AdvancedFilters,
   EMPTY_FILTERS,
+  SearchableSelect,
   applyOdFilters,
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
@@ -312,91 +313,61 @@ export function StudentPassesPage() {
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My Passes' }]}
     >
       <div className="space-y-4">
-        <div className="rounded-xl border border-border-subtle bg-surface-white p-3.5 shadow-rec-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
-          <input
-            type="search"
-            placeholder="Search Pass ID or Event..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="lg:col-span-2 h-10 rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-          />
-          <select
-            value={validityFilter}
-            onChange={(e) => setValidityFilter(e.target.value)}
-            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs font-semibold"
-          >
-            <option value="all">All Pass Statuses</option>
-            <option value="active">Active Today</option>
-            <option value="upcoming">Upcoming</option>
-            <option value="expired">Expired</option>
-            <option value="revoked">Revoked</option>
-          </select>
-          <select
-            value={odTypeFilter}
-            onChange={(e) => setOdTypeFilter(e.target.value)}
-            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs"
-          >
-            <option value="">All OD Types</option>
-            <option value="individual">Individual OD</option>
-            <option value="event">Event OD</option>
-          </select>
-          <select
-            value={odCategoryFilter}
-            onChange={(e) => setOdCategoryFilter(e.target.value)}
-            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs"
-          >
-            <option value="">All Modes</option>
-            <option value="advance">Advance</option>
-            <option value="retrospective">Retrospective</option>
-          </select>
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs font-semibold"
-          >
-            <option value="priority">Sort: Smart Priority</option>
-            <option value="upcoming_first">Upcoming First</option>
-            <option value="newest_issued">Newest Issued First</option>
-            <option value="oldest_issued">Oldest Issued First</option>
-            <option value="event_az">Event Name (A–Z)</option>
-            <option value="od_date">OD Date (Latest)</option>
-            <option value="status">Pass Status</option>
-          </select>
-          <div className="lg:col-span-6 flex flex-wrap items-center gap-2">
-            <input
-              type="date"
-              aria-label="From date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="h-9 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs"
-            />
-            <input
-              type="date"
-              aria-label="To date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="h-9 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs"
-            />
-            {(search || validityFilter !== 'all' || odTypeFilter || odCategoryFilter || fromDate || toDate) && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setSearch('');
-                  setValidityFilter('all');
-                  setOdTypeFilter('');
-                  setOdCategoryFilter('');
-                  setFromDate('');
-                  setToDate('');
-                }}
-              >
-                Clear Filters
-              </Button>
-            )}
-            <span className="ml-auto text-xs font-bold text-primary">{visiblePasses.length} passes</span>
-          </div>
-        </div>
+        <AdvancedFilters
+          value={{
+            ...EMPTY_FILTERS,
+            search,
+            odType: odTypeFilter,
+            odCategory: odCategoryFilter,
+            fromDate,
+            toDate,
+          }}
+          onChange={(next) => {
+            setSearch(next.search);
+            setOdTypeFilter(next.odType);
+            setOdCategoryFilter(next.odCategory ?? '');
+            setFromDate(next.fromDate);
+            setToDate(next.toDate);
+          }}
+          matchingCount={visiblePasses.length}
+          showDepartment={false}
+          showStatus={false}
+          showAcademicFilters={false}
+          showOdFields
+          placeholder="Search Pass ID or Event..."
+          extraContent={
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <SearchableSelect
+                label="Pass Validity Status"
+                searchable={false}
+                value={validityFilter}
+                onChange={setValidityFilter}
+                options={[
+                  { value: 'all', label: 'All Pass Statuses' },
+                  { value: 'active', label: 'Active Today' },
+                  { value: 'upcoming', label: 'Upcoming' },
+                  { value: 'expired', label: 'Expired' },
+                  { value: 'revoked', label: 'Revoked' },
+                ]}
+              />
+              <SearchableSelect
+                label="Pass Priority Sort"
+                searchable={false}
+                value={sortBy}
+                onChange={(v) => setSortBy((v || 'priority') as typeof sortBy)}
+                options={[
+                  { value: 'priority', label: 'Smart Priority (Active → Upcoming → Expired → Revoked)' },
+                  { value: 'upcoming_first', label: 'Upcoming Nearest First' },
+                  { value: 'newest_issued', label: 'Newest Issued First' },
+                  { value: 'oldest_issued', label: 'Oldest Issued First' },
+                  { value: 'od_date', label: 'OD Date' },
+                  { value: 'event_az', label: 'Event Name (A–Z)' },
+                  { value: 'status', label: 'Pass Status' },
+                ]}
+              />
+            </div>
+          }
+        />
 
         {odQuery.isLoading ? (
           <CardSkeleton count={3} />

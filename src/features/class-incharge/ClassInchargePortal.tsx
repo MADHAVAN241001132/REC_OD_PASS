@@ -7,7 +7,6 @@ import {
   Calendar,
   CheckSquare,
   ClipboardList,
-  Search,
   ShieldAlert,
   ShieldCheck,
   User,
@@ -17,7 +16,6 @@ import {
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -412,7 +410,7 @@ export function ClassInchargeStudentsPage() {
     display_name: string;
     departments?: { name?: string };
   } | null;
-  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
 
   const studentsQuery = useQuery({
     queryKey: ['ci-students', cls?.id],
@@ -435,7 +433,7 @@ export function ClassInchargeStudentsPage() {
   });
 
   const filteredStudents = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = filters.search.trim().toLowerCase();
     const list = studentsQuery.data ?? [];
     if (!q) return list;
     return list.filter(
@@ -444,7 +442,7 @@ export function ClassInchargeStudentsPage() {
         st.roll_no.toLowerCase().includes(q) ||
         (st.email ?? '').toLowerCase().includes(q),
     );
-  }, [studentsQuery.data, search]);
+  }, [studentsQuery.data, filters.search]);
 
   return (
     <AppShell
@@ -455,20 +453,17 @@ export function ClassInchargeStudentsPage() {
       ]}
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-white p-3 shadow-rec-card">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search student by name, roll number, or email..."
-              className="pl-9"
-            />
-          </div>
-          <span className="text-xs font-semibold text-text-muted">
-            {filteredStudents.length} student(s)
-          </span>
-        </div>
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredStudents.length}
+          showDepartment={false}
+          lockedDepartmentName={cls?.departments?.name}
+          showStatus={false}
+          showAcademicFilters={false}
+          showOdFields={false}
+          placeholder="Search student by name, roll number, or email..."
+        />
 
         {studentsQuery.isLoading ? (
           <CardSkeleton count={6} />

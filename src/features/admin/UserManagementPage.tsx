@@ -5,7 +5,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { Plus, Search, ShieldCheck, ShieldOff, UserCog } from 'lucide-react';
+import { Plus, ShieldCheck, ShieldOff, UserCog } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,6 +25,12 @@ import {
   ResponsiveCardGrid,
 } from '@/components/shared/cards';
 import { ViewModeToggle, useViewModePreference } from '@/components/shared/ViewModeToggle';
+import {
+  AdvancedFilters,
+  EMPTY_FILTERS,
+  SearchableSelect,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import {
   fetchAcademicYears,
@@ -93,7 +99,7 @@ export function UserManagementPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [viewMode, setViewMode] = useViewModePreference('admin-users', 'card');
-  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [modalOpen, setModalOpen] = useState(searchParams.get('action') === 'create');
@@ -191,7 +197,7 @@ export function UserManagementPage() {
     if (roleFilter && u.role !== roleFilter) return false;
     if (statusFilter === 'active' && !u.is_active) return false;
     if (statusFilter === 'inactive' && u.is_active) return false;
-    const q = search.trim().toLowerCase();
+    const q = filters.search.trim().toLowerCase();
     if (q && !u.full_name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) {
       return false;
     }
@@ -207,55 +213,55 @@ export function UserManagementPage() {
       ]}
     >
       <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 flex-1">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="h-4 w-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-              <Input
-                placeholder="Search by name or email..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9 h-11"
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <ViewModeToggle mode={viewMode} onChange={setViewMode} />
+          <Button
+            onClick={() => {
+              setCreatedTempInfo(null);
+              setModalOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Create User
+          </Button>
+        </div>
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filtered.length}
+          showDepartment={false}
+          showStatus={false}
+          showAcademicFilters={false}
+          showOdFields={false}
+          placeholder="Search by name or email..."
+          extraContent={
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <SearchableSelect
+                label="Role"
+                value={roleFilter}
+                onChange={setRoleFilter}
+                options={[
+                  { value: '', label: 'All Roles' },
+                  ...(Object.keys(ROLE_LABELS) as AppRole[]).map((r) => ({
+                    value: r,
+                    label: ROLE_LABELS[r],
+                  })),
+                ]}
+              />
+              <SearchableSelect
+                label="Account Status"
+                searchable={false}
+                value={statusFilter}
+                onChange={(v) => setStatusFilter((v || 'all') as 'all' | 'active' | 'inactive')}
+                options={[
+                  { value: 'all', label: 'All Status' },
+                  { value: 'active', label: 'Active' },
+                  { value: 'inactive', label: 'Deactivated' },
+                ]}
               />
             </div>
-            <select
-              aria-label="Filter by role"
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="h-11 rounded-lg border border-[#E0E0E0] bg-surface-white px-3 text-sm"
-            >
-              <option value="">All Roles</option>
-              {(Object.keys(ROLE_LABELS) as AppRole[]).map((r) => (
-                <option key={r} value={r}>
-                  {ROLE_LABELS[r]}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Filter by status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-              className="h-11 rounded-lg border border-[#E0E0E0] bg-surface-white px-3 text-sm"
-            >
-              <option value="all">All Status</option>
-              <option value="active">Active</option>
-              <option value="inactive">Deactivated</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <ViewModeToggle mode={viewMode} onChange={setViewMode} />
-            <Button
-              onClick={() => {
-                setCreatedTempInfo(null);
-                setModalOpen(true);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              Create User
-            </Button>
-          </div>
-        </div>
+          }
+        />
 
         {usersQuery.isLoading ? (
           <CardSkeleton count={6} />

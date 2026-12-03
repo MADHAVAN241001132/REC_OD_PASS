@@ -1,9 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Building2, ChevronDown, ChevronUp, Filter, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpDown,
+  Building2,
+  Calendar,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  FileCheck2,
+  Filter,
+  GraduationCap,
+  Layers,
+  Lock,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { REC_DEPARTMENTS } from '@/lib/constants';
+import { getISTParts } from '@/lib/utils';
 import type { OdApplication, OdStatus } from '@/types/domain';
 
 export interface FilterState {
@@ -52,9 +69,10 @@ const YEAR_SEMESTERS: Record<string, number[]> = {
 };
 
 export function getAllowedSemesters(yearOfStudy?: string, semesterType?: string): number[] {
-  const base = yearOfStudy && YEAR_SEMESTERS[yearOfStudy]
-    ? YEAR_SEMESTERS[yearOfStudy]!
-    : [1, 2, 3, 4, 5, 6, 7, 8];
+  const base =
+    yearOfStudy && YEAR_SEMESTERS[yearOfStudy]
+      ? YEAR_SEMESTERS[yearOfStudy]!
+      : [1, 2, 3, 4, 5, 6, 7, 8];
   if (semesterType === 'odd') return base.filter((s) => s % 2 === 1);
   if (semesterType === 'even') return base.filter((s) => s % 2 === 0);
   return base;
@@ -70,6 +88,142 @@ const ALL_STATUSES: Array<{ value: OdStatus; label: string }> = [
   { value: 'rejected', label: 'Rejected' },
   { value: 'revoked', label: 'Revoked' },
 ];
+
+const PENDING_STATUSES: OdStatus[] = [
+  'pending_class_incharge',
+  'pending_mentor',
+  'pending_event_head',
+  'pending_ahod',
+  'pending_hod',
+  'pending_department',
+  'department_approved',
+];
+
+export interface SearchableOption {
+  value: string;
+  label: string;
+  keywords?: string;
+}
+
+export function SearchableSelect({
+  label,
+  value,
+  onChange,
+  options,
+  placeholder = 'Select...',
+  icon: Icon,
+  searchable = true,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  options: SearchableOption[];
+  placeholder?: string;
+  icon?: React.ComponentType<{ className?: string }>;
+  searchable?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const selected = options.find((o) => o.value === value);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        o.value.toLowerCase().includes(q) ||
+        (o.keywords ?? '').toLowerCase().includes(q),
+    );
+  }, [options, query]);
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
+        {Icon && <Icon className="h-3.5 w-3.5 text-[#681B91]" />}
+        {label}
+      </label>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen((p) => !p);
+          setQuery('');
+        }}
+        className={`flex h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 text-left text-sm transition-all ${
+          open
+            ? 'border-[#681B91] bg-surface-white ring-2 ring-[#681B91]/20'
+            : 'border-border-subtle bg-surface-container-low hover:border-[#681B91]/50 hover:bg-surface-white'
+        }`}
+      >
+        <span className={`truncate ${selected && selected.value ? 'font-semibold text-text-primary' : 'text-text-muted'}`}>
+          {selected ? selected.label : placeholder}
+        </span>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-text-muted transition-transform duration-200 ${open ? 'rotate-180 text-[#681B91]' : ''}`}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 z-50 mt-1.5 rounded-xl border border-[#E7B4FF] bg-surface-white shadow-[0_14px_34px_rgba(76,0,112,0.16)] overflow-hidden">
+          {searchable && options.length > 5 && (
+            <div className="border-b border-surface-container p-2 bg-[#FBF7FE]">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={`Search ${label.toLowerCase()}...`}
+                  className="h-8 w-full rounded-lg border border-border-subtle bg-surface-white pl-8 pr-2.5 text-xs focus:border-[#681B91] focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+          <div className="max-h-52 overflow-y-auto py-1">
+            {filtered.length === 0 ? (
+              <p className="px-3 py-2 text-xs text-text-muted">No matching options</p>
+            ) : (
+              filtered.map((opt) => {
+                const isSelected = opt.value === value;
+                return (
+                  <button
+                    key={opt.value || '__all__'}
+                    type="button"
+                    onClick={() => {
+                      onChange(opt.value);
+                      setOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${
+                      isSelected
+                        ? 'bg-[#F3E8FA] font-bold text-[#681B91]'
+                        : 'text-text-primary hover:bg-surface-container-low'
+                    }`}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-[#B78103]" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function applyOdFilters(
   records: OdApplication[],
@@ -132,8 +286,10 @@ export function AdvancedFilters({
   showStatus = true,
   showAcademicFilters = true,
   showProofStatus = false,
+  showOdFields = true,
   suggestions = [],
   placeholder = 'Search student, register no, event, purpose, pass ID...',
+  extraContent,
 }: {
   value: FilterState;
   onChange: (next: FilterState) => void;
@@ -143,36 +299,40 @@ export function AdvancedFilters({
   showStatus?: boolean;
   showAcademicFilters?: boolean;
   showProofStatus?: boolean;
+  showOdFields?: boolean;
   suggestions?: string[];
   placeholder?: string;
+  extraContent?: React.ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [searchDraft, setSearchDraft] = useState(value.search);
+  const [draft, setDraft] = useState<FilterState>(value);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (searchDraft !== value.search) {
         onChange({ ...value, search: searchDraft });
       }
-    }, 250);
+    }, 220);
     return () => window.clearTimeout(timer);
   }, [searchDraft, value, onChange]);
 
   useEffect(() => {
     setSearchDraft(value.search);
-  }, [value.search]);
+    setDraft(value);
+  }, [value]);
 
   const allowedSemesters = useMemo(
-    () => getAllowedSemesters(value.yearOfStudy, value.semesterType),
-    [value.yearOfStudy, value.semesterType],
+    () => getAllowedSemesters(draft.yearOfStudy, draft.semesterType),
+    [draft.yearOfStudy, draft.semesterType],
   );
 
-  // Reset invalid dependent semester selection automatically
   useEffect(() => {
-    if (value.semesterNumber && !allowedSemesters.includes(Number(value.semesterNumber))) {
-      onChange({ ...value, semesterNumber: '' });
+    if (draft.semesterNumber && !allowedSemesters.includes(Number(draft.semesterNumber))) {
+      setDraft((prev) => ({ ...prev, semesterNumber: '' }));
     }
-  }, [allowedSemesters, value, onChange]);
+  }, [allowedSemesters, draft.semesterNumber]);
 
   const chips: Array<{ key: string; label: string; clear: () => void }> = [];
   if (value.search) chips.push({ key: 'q', label: `Search: ${value.search}`, clear: () => onChange({ ...value, search: '' }) });
@@ -194,25 +354,328 @@ export function AdvancedFilters({
     });
   }
 
-  const toggleStatus = (st: OdStatus) => {
-    const exists = value.statuses.includes(st);
-    const next = exists ? value.statuses.filter((s) => s !== st) : [...value.statuses, st];
-    onChange({ ...value, statuses: next });
+  const toggleDraftStatus = (st: OdStatus) => {
+    setDraft((prev) => {
+      const exists = prev.statuses.includes(st);
+      return {
+        ...prev,
+        statuses: exists ? prev.statuses.filter((s) => s !== st) : [...prev.statuses, st],
+      };
+    });
   };
 
+  const activeQuickTab = useMemo(() => {
+    if (value.statuses.length === 0) return 'all';
+    if (value.statuses.length === 1 && value.statuses[0] === 'hod_approved') return 'approved';
+    if (value.statuses.length === 1 && value.statuses[0] === 'rejected') return 'rejected';
+    if (value.statuses.length === 1 && value.statuses[0] === 'revoked') return 'revoked';
+    if (value.statuses.every((s) => PENDING_STATUSES.includes(s))) return 'pending';
+    return 'custom';
+  }, [value.statuses]);
+
+  const applyQuickTab = (tab: 'all' | 'pending' | 'approved' | 'rejected' | 'revoked') => {
+    if (tab === 'all') onChange({ ...value, statuses: [] });
+    else if (tab === 'pending') onChange({ ...value, statuses: PENDING_STATUSES });
+    else if (tab === 'approved') onChange({ ...value, statuses: ['hod_approved'] });
+    else if (tab === 'rejected') onChange({ ...value, statuses: ['rejected'] });
+    else onChange({ ...value, statuses: ['revoked'] });
+  };
+
+  const applyDatePreset = (preset: 'today' | 'week' | 'month') => {
+    const { dateStr: todayIST } = getISTParts();
+    const base = new Date(`${todayIST}T00:00:00Z`);
+    if (preset === 'today') {
+      setDraft((prev) => ({ ...prev, fromDate: todayIST, toDate: todayIST }));
+    } else if (preset === 'week') {
+      const d = new Date(base);
+      d.setUTCDate(d.getUTCDate() - 7);
+      setDraft((prev) => ({ ...prev, fromDate: d.toISOString().slice(0, 10), toDate: todayIST }));
+    } else {
+      const first = `${todayIST.slice(0, 7)}-01`;
+      setDraft((prev) => ({ ...prev, fromDate: first, toDate: todayIST }));
+    }
+  };
+
+  const handleApplyDraft = () => {
+    onChange({ ...draft, search: searchDraft });
+    setMobileSheetOpen(false);
+  };
+
+  const handleClearAll = () => {
+    setSearchDraft('');
+    setDraft(EMPTY_FILTERS);
+    onChange(EMPTY_FILTERS);
+    setMobileSheetOpen(false);
+  };
+
+  const deptOptions: SearchableOption[] = useMemo(
+    () => [
+      { value: '', label: 'All Departments' },
+      ...REC_DEPARTMENTS.map((d) => ({
+        value: d.name,
+        label: `${d.code} — ${d.name}`,
+        keywords: `${d.code} ${d.name}`,
+      })),
+    ],
+    [],
+  );
+
+  const filterBody = (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {showDepartment && !lockedDepartmentName && (
+          <SearchableSelect
+            label="Department"
+            icon={Building2}
+            value={draft.department}
+            onChange={(department) => setDraft((prev) => ({ ...prev, department }))}
+            options={deptOptions}
+            placeholder="All Departments"
+          />
+        )}
+
+        {showOdFields && (
+          <>
+            <SearchableSelect
+              label="OD Type"
+              icon={Layers}
+              searchable={false}
+              value={draft.odType}
+              onChange={(odType) => setDraft((prev) => ({ ...prev, odType }))}
+              options={[
+                { value: '', label: 'All Types' },
+                { value: 'individual', label: 'Individual OD' },
+                { value: 'event', label: 'Event OD' },
+              ]}
+            />
+
+            <SearchableSelect
+              label="OD Mode"
+              icon={Sparkles}
+              searchable={false}
+              value={draft.odCategory ?? ''}
+              onChange={(odCategory) => setDraft((prev) => ({ ...prev, odCategory }))}
+              options={[
+                { value: '', label: 'Advance & Retrospective' },
+                { value: 'advance', label: 'Advance OD' },
+                { value: 'retrospective', label: 'Retrospective OD' },
+              ]}
+            />
+
+            <SearchableSelect
+              label="Sort Order"
+              icon={ArrowUpDown}
+              searchable={false}
+              value={draft.sortBy ?? 'newest'}
+              onChange={(sortBy) =>
+                setDraft((prev) => ({ ...prev, sortBy: sortBy as FilterState['sortBy'] }))
+              }
+              options={[
+                { value: 'newest', label: 'Newest Submitted First' },
+                { value: 'oldest', label: 'Oldest First' },
+                { value: 'date_desc', label: 'OD Date (Latest First)' },
+                { value: 'date_asc', label: 'OD Date (Earliest First)' },
+                { value: 'student_az', label: 'Student Name (A–Z)' },
+              ]}
+            />
+          </>
+        )}
+
+        {showAcademicFilters && (
+          <>
+            <SearchableSelect
+              label="Year of Study"
+              icon={GraduationCap}
+              searchable={false}
+              value={draft.yearOfStudy ?? ''}
+              onChange={(yearOfStudy) => setDraft((prev) => ({ ...prev, yearOfStudy }))}
+              options={[
+                { value: '', label: 'All Years (1st–4th)' },
+                { value: '1', label: '1st Year' },
+                { value: '2', label: '2nd Year' },
+                { value: '3', label: '3rd Year' },
+                { value: '4', label: '4th Year' },
+              ]}
+            />
+
+            <SearchableSelect
+              label="Semester Type"
+              icon={GraduationCap}
+              searchable={false}
+              value={draft.semesterType ?? ''}
+              onChange={(semesterType) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  semesterType: semesterType as FilterState['semesterType'],
+                }))
+              }
+              options={[
+                { value: '', label: 'All Semesters' },
+                { value: 'odd', label: 'Odd Semester (1, 3, 5, 7)' },
+                { value: 'even', label: 'Even Semester (2, 4, 6, 8)' },
+              ]}
+            />
+
+            <SearchableSelect
+              label="Semester Number"
+              icon={GraduationCap}
+              searchable={false}
+              value={draft.semesterNumber ?? ''}
+              onChange={(semesterNumber) => setDraft((prev) => ({ ...prev, semesterNumber }))}
+              options={[
+                { value: '', label: `All (${allowedSemesters.join(', ')})` },
+                ...allowedSemesters.map((s) => ({
+                  value: String(s),
+                  label: `Semester ${s}`,
+                })),
+              ]}
+            />
+
+            <div>
+              <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
+                <Layers className="h-3.5 w-3.5 text-[#681B91]" />
+                Section
+              </label>
+              <Input
+                placeholder="e.g. A, B, C"
+                value={draft.section ?? ''}
+                onChange={(e) => setDraft((prev) => ({ ...prev, section: e.target.value }))}
+                className="h-11 rounded-xl"
+              />
+            </div>
+          </>
+        )}
+
+        {showOdFields && (
+          <>
+            <div>
+              <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[#681B91]" />
+                From Date
+              </label>
+              <Input
+                type="date"
+                value={draft.fromDate}
+                onChange={(e) => setDraft((prev) => ({ ...prev, fromDate: e.target.value }))}
+                className="h-11 rounded-xl"
+              />
+            </div>
+
+            <div>
+              <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[#681B91]" />
+                To Date
+              </label>
+              <Input
+                type="date"
+                value={draft.toDate}
+                onChange={(e) => setDraft((prev) => ({ ...prev, toDate: e.target.value }))}
+                className="h-11 rounded-xl"
+              />
+            </div>
+          </>
+        )}
+
+        {showProofStatus && (
+          <SearchableSelect
+            label="Proof Review Status"
+            icon={FileCheck2}
+            searchable={false}
+            value={draft.proofStatus ?? ''}
+            onChange={(proofStatus) =>
+              setDraft((prev) => ({ ...prev, proofStatus: proofStatus as FilterState['proofStatus'] }))
+            }
+            options={[
+              { value: '', label: 'All Proof States' },
+              { value: 'reviewed', label: 'Proof Reviewed' },
+              { value: 'unreviewed', label: 'Proof Not Yet Reviewed' },
+            ]}
+          />
+        )}
+      </div>
+
+      {showOdFields && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+            Quick Date Range:
+          </span>
+          {(
+            [
+              ['today', 'Today'],
+              ['week', 'Last 7 Days'],
+              ['month', 'This Month'],
+            ] as const
+          ).map(([k, lbl]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => applyDatePreset(k)}
+              className="rounded-full border border-border-subtle bg-surface-container-low px-2.5 py-1 text-[11px] font-semibold text-primary hover:border-[#681B91] hover:bg-[#F3E8FA] transition-colors"
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {showStatus && (
+        <div>
+          <span className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
+            Application / Approval Status (Multi-Select)
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {ALL_STATUSES.map((st) => {
+              const active = draft.statuses.includes(st.value);
+              return (
+                <button
+                  key={st.value}
+                  type="button"
+                  onClick={() => toggleDraftStatus(st.value)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition-all ${
+                    active
+                      ? 'bg-[#681B91] text-white border-[#681B91] shadow-sm'
+                      : 'bg-surface-container-low text-text-primary border-border-subtle hover:border-[#681B91]/60'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {extraContent}
+    </div>
+  );
+
   return (
-    <div className="rounded-xl border border-border-subtle bg-surface-white p-3.5 sm:p-4 shadow-rec-card space-y-3">
-      <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center">
-        <div className="relative flex-1">
-          <Search className="h-4 w-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+    <div className="rounded-2xl border border-[#E7B4FF]/70 bg-gradient-to-br from-surface-white via-surface-white to-[#FBF7FE] p-3.5 sm:p-4 shadow-[0_8px_28px_rgba(76,0,112,0.06)] space-y-3 transition-all">
+      {/* Top Bar: Search + Read-only Dept + Matching Count + Filter Triggers */}
+      <div className="flex flex-col md:flex-row gap-2.5 md:items-center">
+        <div className="relative flex-1 group">
+          <Search className="h-4 w-4 text-[#681B91]/70 absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors group-focus-within:text-[#681B91]" />
           <Input
             aria-label="Search records"
             list={suggestions.length > 0 ? 'passproof-search-suggestions' : undefined}
             placeholder={placeholder}
             value={searchDraft}
             onChange={(e) => setSearchDraft(e.target.value)}
-            className="pl-9 h-11"
+            className="pl-10 pr-9 h-11 rounded-xl border-border-subtle bg-surface-white focus-visible:ring-[#681B91]/30 focus-visible:border-[#681B91]"
           />
+          {searchDraft && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setSearchDraft('');
+                onChange({ ...value, search: '' });
+              }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-text-muted hover:bg-surface-container hover:text-text-primary"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
           {suggestions.length > 0 && (
             <datalist id="passproof-search-suggestions">
               {suggestions.slice(0, 25).map((s) => (
@@ -222,39 +685,94 @@ export function AdvancedFilters({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-2">
           {lockedDepartmentName && (
-            <Badge variant="muted" className="gap-1">
-              <Building2 className="h-3 w-3" />
+            <Badge
+              variant="muted"
+              className="gap-1.5 border border-[#E7B4FF] bg-[#F3E8FA]/60 text-[#4C0070]"
+              title="Department is locked to your assigned authority"
+            >
+              <Lock className="h-3 w-3 text-[#B78103]" />
               {lockedDepartmentName}
             </Badge>
           )}
-          <Badge variant="lavender">{matchingCount} matching</Badge>
+          <Badge variant="lavender" className="gap-1.5 px-2.5 py-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#E9B949]" />
+            {matchingCount} matching
+          </Badge>
+
+          {/* Desktop/Tablet Expand Toggle */}
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setExpanded((p) => !p)}
+            className="hidden md:inline-flex rounded-xl border-[#E7B4FF] hover:bg-[#F3E8FA]"
           >
-            <Filter className="h-4 w-4" />
+            <SlidersHorizontal className="h-4 w-4 text-[#681B91]" />
             <span>Filters {chips.length > 0 ? `(${chips.length})` : ''}</span>
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </Button>
+
+          {/* Mobile Bottom Sheet Trigger */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setMobileSheetOpen(true)}
+            className="md:hidden rounded-xl border-[#E7B4FF] hover:bg-[#F3E8FA]"
+          >
+            <Filter className="h-4 w-4 text-[#681B91]" />
+            <span>Filters {chips.length > 0 ? `(${chips.length})` : ''}</span>
+          </Button>
+
           {chips.length > 0 && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => onChange(EMPTY_FILTERS)}
+              onClick={handleClearAll}
+              className="text-xs font-bold text-[#B71C1C] hover:bg-[#FFEBEE]"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
               Clear All
             </Button>
           )}
         </div>
       </div>
 
-      {/* Active Filter Chips */}
+      {/* Quick Status Tabs */}
+      {showStatus && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          {(
+            [
+              ['all', 'All'],
+              ['pending', 'Pending'],
+              ['approved', 'Approved'],
+              ['rejected', 'Rejected'],
+              ['revoked', 'Revoked'],
+            ] as const
+          ).map(([tabKey, label]) => {
+            const active = activeQuickTab === tabKey;
+            return (
+              <button
+                key={tabKey}
+                type="button"
+                onClick={() => applyQuickTab(tabKey)}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition-all ${
+                  active
+                    ? 'bg-gradient-to-r from-[#681B91] to-[#4C0070] text-white shadow-sm'
+                    : 'bg-surface-container-low text-text-muted hover:bg-[#F3E8FA] hover:text-[#681B91]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Removable Active Filter Chips */}
       {chips.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           {chips.map((c) => (
@@ -262,7 +780,7 @@ export function AdvancedFilters({
               key={c.key}
               type="button"
               onClick={c.clear}
-              className="inline-flex items-center gap-1 rounded-full bg-rec-lavender text-primary px-2.5 py-1 text-[11px] font-semibold hover:bg-primary-container hover:text-white transition-colors"
+              className="inline-flex items-center gap-1 rounded-full bg-[#F3E8FA] border border-[#E7B4FF] text-[#4C0070] px-2.5 py-1 text-[11px] font-semibold hover:bg-[#681B91] hover:text-white transition-colors"
             >
               <span>{c.label}</span>
               <X className="h-3 w-3" />
@@ -271,221 +789,62 @@ export function AdvancedFilters({
         </div>
       )}
 
+      {/* Desktop / Tablet Collapsible Panel */}
       {expanded && (
-        <div className="pt-3 border-t border-surface-container space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {showDepartment && !lockedDepartmentName && (
-              <div>
-                <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                  Department
-                </label>
-                <select
-                  value={value.department}
-                  onChange={(e) => onChange({ ...value, department: e.target.value })}
-                  className="h-10 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-                >
-                  <option value="">All Departments</option>
-                  {REC_DEPARTMENTS.map((d) => (
-                    <option key={d.code} value={d.name}>
-                      {d.code} — {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                OD Type
-              </label>
-              <select
-                value={value.odType}
-                onChange={(e) => onChange({ ...value, odType: e.target.value })}
-                className="h-10 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-              >
-                <option value="">All Types</option>
-                <option value="individual">Individual OD</option>
-                <option value="event">Event OD</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                OD Mode
-              </label>
-              <select
-                value={value.odCategory ?? ''}
-                onChange={(e) => onChange({ ...value, odCategory: e.target.value })}
-                className="h-10 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-              >
-                <option value="">Advance &amp; Retrospective</option>
-                <option value="advance">Advance OD</option>
-                <option value="retrospective">Retrospective OD</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                Sort Order
-              </label>
-              <select
-                value={value.sortBy ?? 'newest'}
-                onChange={(e) =>
-                  onChange({ ...value, sortBy: e.target.value as FilterState['sortBy'] })
-                }
-                className="h-10 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-              >
-                <option value="newest">Newest Submitted First</option>
-                <option value="oldest">Oldest First</option>
-                <option value="date_desc">OD Date (Latest First)</option>
-                <option value="date_asc">OD Date (Earliest First)</option>
-                <option value="student_az">Student Name (A–Z)</option>
-              </select>
-            </div>
-
-            {showAcademicFilters && (
-              <>
-                <div>
-                  <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                    Year of Study
-                  </label>
-                  <select
-                    value={value.yearOfStudy ?? ''}
-                    onChange={(e) => onChange({ ...value, yearOfStudy: e.target.value })}
-                    className="h-10 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-                  >
-                    <option value="">All Years (1st–4th)</option>
-                    <option value="1">1st Year</option>
-                    <option value="2">2nd Year</option>
-                    <option value="3">3rd Year</option>
-                    <option value="4">4th Year</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                    Semester Type
-                  </label>
-                  <select
-                    value={value.semesterType ?? ''}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        semesterType: e.target.value as FilterState['semesterType'],
-                      })
-                    }
-                    className="h-10 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-                  >
-                    <option value="">All Semesters</option>
-                    <option value="odd">Odd Semester (1, 3, 5, 7)</option>
-                    <option value="even">Even Semester (2, 4, 6, 8)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                    Semester Number
-                  </label>
-                  <select
-                    value={value.semesterNumber ?? ''}
-                    onChange={(e) => onChange({ ...value, semesterNumber: e.target.value })}
-                    className="h-10 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-                  >
-                    <option value="">
-                      All ({allowedSemesters.join(', ')})
-                    </option>
-                    {allowedSemesters.map((s) => (
-                      <option key={s} value={String(s)}>
-                        Semester {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                    Section
-                  </label>
-                  <Input
-                    placeholder="e.g. A, B, C"
-                    value={value.section ?? ''}
-                    onChange={(e) => onChange({ ...value, section: e.target.value })}
-                    className="h-10"
-                  />
-                </div>
-              </>
-            )}
-
-            <div>
-              <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                From Date
-              </label>
-              <Input
-                type="date"
-                value={value.fromDate}
-                onChange={(e) => onChange({ ...value, fromDate: e.target.value })}
-                className="h-10"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                To Date
-              </label>
-              <Input
-                type="date"
-                value={value.toDate}
-                onChange={(e) => onChange({ ...value, toDate: e.target.value })}
-                className="h-10"
-              />
-            </div>
-
-            {showProofStatus && (
-              <div>
-                <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                  Proof Review Status
-                </label>
-                <select
-                  value={value.proofStatus ?? ''}
-                  onChange={(e) =>
-                    onChange({ ...value, proofStatus: e.target.value as FilterState['proofStatus'] })
-                  }
-                  className="h-10 w-full rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
-                >
-                  <option value="">All Proof States</option>
-                  <option value="reviewed">Proof Reviewed</option>
-                  <option value="unreviewed">Proof Not Yet Reviewed</option>
-                </select>
-              </div>
-            )}
+        <div className="hidden md:block pt-3 border-t border-surface-container space-y-4">
+          {filterBody}
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-surface-container">
+            <Button type="button" variant="ghost" size="sm" onClick={handleClearAll}>
+              Clear All
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleApplyDraft}
+              className="bg-gradient-to-r from-[#681B91] to-[#4C0070] text-white hover:opacity-95"
+            >
+              Apply Filters
+            </Button>
           </div>
+        </div>
+      )}
 
-          {showStatus && (
-            <div>
-              <span className="block text-[11px] font-semibold text-text-muted mb-1.5">
-                Application / Approval Status
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {ALL_STATUSES.map((st) => {
-                  const active = value.statuses.includes(st.value);
-                  return (
-                    <button
-                      key={st.value}
-                      type="button"
-                      onClick={() => toggleStatus(st.value)}
-                      className={`rounded-full px-3 py-1 text-xs font-semibold border transition-colors ${
-                        active
-                          ? 'bg-primary-container text-white border-primary-container'
-                          : 'bg-surface-container-low text-text-primary border-border-subtle hover:border-primary-container'
-                      }`}
-                    >
-                      {st.label}
-                    </button>
-                  );
-                })}
+      {/* Mobile Bottom Sheet */}
+      {mobileSheetOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex flex-col justify-end bg-black/45 backdrop-blur-[2px]">
+          <div
+            className="max-h-[85vh] flex flex-col rounded-t-2xl border-t border-[#E7B4FF] bg-surface-white shadow-2xl"
+            role="dialog"
+            aria-label="Filter Options"
+          >
+            <div className="flex items-center justify-between border-b border-surface-container px-4 py-3">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="h-4 w-4 text-[#681B91]" />
+                <span className="text-sm font-extrabold text-primary">Search &amp; Filters</span>
               </div>
+              <button
+                type="button"
+                aria-label="Close filters"
+                onClick={() => setMobileSheetOpen(false)}
+                className="rounded-lg p-1.5 text-text-muted hover:bg-surface-container"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
-          )}
+            <div className="overflow-y-auto p-4">{filterBody}</div>
+            <div className="flex items-center gap-2 border-t border-surface-container bg-surface-white p-3">
+              <Button type="button" variant="outline" className="flex-1" onClick={handleClearAll}>
+                Clear All
+              </Button>
+              <Button
+                type="button"
+                className="flex-1 bg-gradient-to-r from-[#681B91] to-[#4C0070] text-white"
+                onClick={handleApplyDraft}
+              >
+                Apply Filters
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </div>
