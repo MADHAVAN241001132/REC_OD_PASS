@@ -30,75 +30,35 @@ export function ReviewerTimeline({ od }: { od: OdApplication }) {
   const [selectedStageKey, setSelectedStageKey] = useState<string | null>(null);
 
   const reviewersQuery = useQuery({
-    queryKey: ['od-reviewer-names', od.id, od.class_id, od.student_id, od.department_id],
+    queryKey: ['od-reviewer-names', od.id, od.status, od.class_incharge_id, od.mentor_id, od.ahod_id, od.hod_id],
     enabled: Boolean(od.id && isSupabaseConfigured),
     queryFn: async () => {
-      const actorIds = [
-        od.class_incharge_id,
-        od.mentor_id,
-        od.ahod_id,
-        od.hod_id,
-        od.event_head_id,
-      ].filter((x): x is string => Boolean(x));
-
-      const [actorsRes, ciRes, menRes, deptAuthRes] = await Promise.all([
-        actorIds.length > 0
-          ? supabase.from('profiles').select('id, full_name').in('id', actorIds)
-          : Promise.resolve({ data: [] }),
-        od.class_id
-          ? supabase
-              .from('class_admin_assignments')
-              .select('user_id, profiles!class_admin_assignments_user_id_fkey(full_name)')
-              .eq('class_id', od.class_id)
-              .eq('is_active', true)
-              .limit(1)
-              .maybeSingle()
-          : Promise.resolve({ data: null }),
-        supabase
-          .from('mentor_assignments')
-          .select('mentor_user_id, profiles!mentor_assignments_mentor_user_id_fkey(full_name)')
-          .eq('student_id', od.student_id)
-          .eq('is_active', true)
-          .limit(1)
-          .maybeSingle(),
-        supabase
-          .from('department_authority_assignments')
-          .select('authority_role, profiles!department_authority_assignments_user_id_fkey(full_name)')
-          .eq('department_id', od.department_id)
-          .eq('is_active', true),
-      ]);
-
-      const byId = new Map<string, string>();
-      for (const p of (actorsRes.data ?? []) as Array<{ id: string; full_name: string }>) {
-        byId.set(p.id, p.full_name);
+      const { data, error } = await supabase.rpc('get_od_reviewer_details', { p_od_id: od.id });
+      if (error || !data) {
+        return {
+          ciName: null,
+          mentorName: null,
+          ahodName: null,
+          hodName: od.pass?.hod_name ?? null,
+          eventHeadName: null,
+          revokedByName: null,
+          revokedByRole: null,
+          revocationReason: null,
+          revokedAt: null,
+        };
       }
-
-      const ciName =
-        (od.class_incharge_id ? byId.get(od.class_incharge_id) : null) ??
-        ((ciRes.data as { profiles?: { full_name?: string } | null } | null)?.profiles?.full_name ?? null);
-
-      const mentorName =
-        (od.mentor_id ? byId.get(od.mentor_id) : null) ??
-        ((menRes.data as { profiles?: { full_name?: string } | null } | null)?.profiles?.full_name ?? null);
-
-      const authRows = (deptAuthRes.data ?? []) as Array<{
-        authority_role: string;
-        profiles?: { full_name?: string } | null;
-      }>;
-      const ahodName =
-        (od.ahod_id ? byId.get(od.ahod_id) : null) ??
-        authRows.find((r) => r.authority_role === 'ahod' || r.authority_role === 'department_head')?.profiles?.full_name ??
-        null;
-
-      const hodName =
-        od.pass?.hod_name ??
-        (od.hod_id ? byId.get(od.hod_id) : null) ??
-        authRows.find((r) => r.authority_role === 'hod')?.profiles?.full_name ??
-        null;
-
-      const eventHeadName = od.event_head_id ? byId.get(od.event_head_id) ?? 'Event Head' : 'Event Head';
-
-      return { ciName, mentorName, ahodName, hodName, eventHeadName };
+      const d = data as Record<string, string | null>;
+      return {
+        ciName: d.ci_name ?? null,
+        mentorName: d.mentor_name ?? null,
+        ahodName: d.ahod_name ?? null,
+        hodName: d.hod_name ?? od.pass?.hod_name ?? null,
+        eventHeadName: d.event_head_name ?? null,
+        revokedByName: d.revoked_by_name ?? null,
+        revokedByRole: d.revoked_by_role ?? null,
+        revocationReason: d.revocation_reason ?? null,
+        revokedAt: d.revoked_at ?? null,
+      };
     },
   });
 
@@ -260,7 +220,21 @@ export function ReviewerTimeline({ od }: { od: OdApplication }) {
           },
         ];
 
-  const stages: TimelineStage[] = [studentStage, ...middleStages, passStage];
+  const revokedStage: TimelineStage | null =
+    od.status === 'revoked'
+      ? {
+          key: 'revoked',
+          designation: `Revoked (${(names?.revokedByRole || 'Authority').toUpperCase()})`,
+          reviewerName: names?.revokedByName ?? 'Authorized Authority',
+          status: 'rejected',
+          timestamp: names?.revokedAt ?? od.pass?.revoked_at ?? null,
+          remarks: names?.revocationReason ?? 'OD / Pass Revoked',
+        }
+      : null;
+
+  const stages: TimelineStage[] = revokedStage
+    ? [studentStage, ...middleStages, passStage, revokedStage]
+    : [studentStage, ...middleStages, passStage];
   const activeStage =
     stages.find((s) => s.key === selectedStageKey) ??
     stages.find((s) => s.status === 'pending' || s.status === 'rejected') ??

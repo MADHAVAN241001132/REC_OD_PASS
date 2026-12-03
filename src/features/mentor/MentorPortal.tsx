@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  ArrowLeft,
   Bell,
   CheckCircle2,
   CheckSquare,
   ClipboardList,
   Layers,
+  ShieldAlert,
   User,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
@@ -37,8 +40,15 @@ import {
   fetchMentorGroups,
   fetchOdApplications,
 } from '@/services/passproofService';
+import {
+  AdvancedFilters,
+  applyOdFilters,
+  EMPTY_FILTERS,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage } from '@/lib/utils';
@@ -233,8 +243,13 @@ export function MentorPendingPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const menteesQuery = useMyMenteeIds(user?.id);
-  const menteeIds = new Set((menteesQuery.data ?? []).map((m) => m.student_id));
+  const menteeIds = useMemo(
+    () => new Set((menteesQuery.data ?? []).map((m) => m.student_id)),
+    [menteesQuery.data],
+  );
+  const deptName = menteesQuery.data?.[0]?.department_name;
 
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -245,9 +260,20 @@ export function MentorPendingPage() {
     queryFn: () => fetchOdApplications({ statuses: ['pending_mentor'] }),
   });
 
-  const pendingList = (odsQuery.data ?? []).filter((o) => menteeIds.has(o.student_id));
+  const pendingList = useMemo(
+    () => (odsQuery.data ?? []).filter((o) => menteeIds.has(o.student_id)),
+    [odsQuery.data, menteeIds],
+  );
   const prb = useProofReviewAndBulk(user?.id, 'mentor');
-  const selectedList = pendingList.filter((o) => prb.selectedIds[o.id]);
+  const reviewedMap = useMemo(
+    () => Object.fromEntries(pendingList.map((o) => [o.id, prb.isProofViewed(o)])),
+    [pendingList, prb],
+  );
+  const filteredList = useMemo(
+    () => applyOdFilters(pendingList, filters, reviewedMap),
+    [pendingList, filters, reviewedMap],
+  );
+  const selectedList = filteredList.filter((o) => prb.selectedIds[o.id]);
 
   const handleViewProof = (od: OdApplication) => {
     void prb.openProofViewer(od);
@@ -303,25 +329,38 @@ export function MentorPendingPage() {
       breadcrumbs={[{ label: 'Mentor', to: '/mentor/dashboard' }, { label: 'Pending ODs' }]}
     >
       <div className="space-y-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredList.length}
+          showDepartment={false}
+          lockedDepartmentName={deptName}
+          showProofStatus
+          showAcademicFilters
+          placeholder="Search mentee, roll no, event, or purpose..."
+        />
         {odsQuery.isLoading ? (
           <CardSkeleton count={4} />
         ) : odsQuery.isError ? (
           <ErrorStateCard message={extractErrorMessage(odsQuery.error)} onRetry={() => odsQuery.refetch()} />
-        ) : pendingList.length === 0 ? (
+        ) : filteredList.length === 0 ? (
           <EmptyStateCard
             title="No pending Mentor ODs"
-            description="No Advance OD applications from your mentees are awaiting your review."
+            description="No Advance OD applications from your mentees match the current filters."
           />
         ) : (
           <>
             <BulkApprovalBar
               selectedCount={selectedList.length}
-              filteredCount={pendingList.length}
+              filteredCount={filteredList.length}
               eligibleSelectedCount={selectedList.filter((o) => prb.isProofViewed(o)).length}
-              eligibleFilteredCount={pendingList.filter((o) => prb.isProofViewed(o)).length}
-              allPageSelected={pendingList.length > 0 && pendingList.every((o) => prb.selectedIds[o.id])}
-              onSelectAllPage={(c) => prb.selectAllPage(pendingList, c)}
+              eligibleFilteredCount={filteredList.filter((o) => prb.isProofViewed(o)).length}
+              allPageSelected={filteredList.length > 0 && filteredList.every((o) => prb.selectedIds[o.id])}
+              onSelectAllPage={(c) => prb.selectAllPage(filteredList, c)}
+              onSelectAllFiltered={() => prb.selectAllFiltered(filteredList)}
               onClearSelection={prb.clearSelection}
+              candidates={filteredList}
+              isProofViewed={prb.isProofViewed}
               busy={prb.bulkBusy}
               onApproveSelected={async () => {
                 const res = await prb.runBulkApprove(selectedList);
@@ -330,14 +369,20 @@ export function MentorPendingPage() {
                 return res;
               }}
               onApproveAllFiltered={async () => {
-                const res = await prb.runBulkApprove(pendingList);
+                const res = await prb.runBulkApprove(filteredList);
+                await queryClient.invalidateQueries({ queryKey: ['mentor-pending-ods'] });
+                await queryClient.invalidateQueries({ queryKey: ['mentor-ods'] });
+                return res;
+              }}
+              onIntelligentApprove={async (ids, opts) => {
+                const res = await prb.runIntelligentBulkApprove(ids, opts);
                 await queryClient.invalidateQueries({ queryKey: ['mentor-pending-ods'] });
                 await queryClient.invalidateQueries({ queryKey: ['mentor-ods'] });
                 return res;
               }}
             />
             <ResponsiveCardGrid variant="detail">
-              {pendingList.map((od) => (
+              {filteredList.map((od) => (
                 <ApprovalRequestCard
                   key={od.id}
                   od={od}
@@ -474,7 +519,7 @@ export function MentorMenteesPage() {
                   </div>
                   <div className="pt-1">
                     <Link
-                      to={`/mentor/history?student=${m.student_id}`}
+                      to={`/mentor/mentees/${m.student_id}`}
                       className="text-xs font-bold text-primary-container hover:underline"
                     >
                       View Mentee OD History →
@@ -490,12 +535,220 @@ export function MentorMenteesPage() {
   );
 }
 
+export function MentorIndividualHistoryPage() {
+  const { studentId } = useParams<{ studentId: string }>();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const menteesQuery = useMyMenteeIds(user?.id);
+  const mentee = (menteesQuery.data ?? []).find((m) => m.student_id === studentId);
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
+
+  const odsQuery = useQuery({
+    queryKey: ['mentor-individual-history', studentId],
+    enabled: Boolean(user?.id && studentId && isSupabaseConfigured),
+    queryFn: () => fetchOdApplications({ studentId }),
+  });
+
+  const studentOds = useMemo(() => odsQuery.data ?? [], [odsQuery.data]);
+  const filtered = useMemo(() => applyOdFilters(studentOds, filters), [studentOds, filters]);
+
+  return (
+    <AppShell
+      title={mentee ? `${mentee.student_name} — OD History` : 'Mentee OD History'}
+      breadcrumbs={[
+        { label: 'Mentor', to: '/mentor/dashboard' },
+        { label: 'My Mentees', to: '/mentor/mentees' },
+        { label: mentee?.student_name ?? 'Student History' },
+      ]}
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card">
+          <div>
+            <h2 className="text-base font-extrabold text-text-primary">
+              {mentee?.student_name ?? 'Mentee'} ({mentee?.roll_no ?? '—'})
+            </h2>
+            <p className="text-xs text-text-muted">
+              {mentee?.department_name || 'Department'} • {mentee?.class_name || 'Class'}
+              {mentee?.group_name ? ` • Group: ${mentee.group_name}` : ''}
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => navigate('/mentor/mentees')}>
+            <ArrowLeft className="mr-1.5 h-4 w-4" />
+            Back to My Mentees
+          </Button>
+        </div>
+
+        <ResponsiveCardGrid variant="metrics">
+          <StatCard label="Total ODs" value={studentOds.length} icon={ClipboardList} />
+          <StatCard
+            label="HOD Approved"
+            value={studentOds.filter((o) => o.status === 'hod_approved').length}
+            icon={CheckCircle2}
+            accentTone="green"
+          />
+          <StatCard
+            label="Rejected"
+            value={studentOds.filter((o) => o.status === 'rejected').length}
+            icon={XCircle}
+            accentTone="red"
+          />
+          <StatCard
+            label="Revoked"
+            value={studentOds.filter((o) => o.status === 'revoked').length}
+            icon={ShieldAlert}
+            accentTone="gold"
+          />
+        </ResponsiveCardGrid>
+
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filtered.length}
+          showDepartment={false}
+          lockedDepartmentName={mentee?.department_name}
+          showStatus
+          showAcademicFilters={false}
+        />
+
+        {odsQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : filtered.length === 0 ? (
+          <EmptyStateCard title="No OD records" description="This mentee has no OD records matching your filters." />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {filtered.map((od) => (
+              <ODApplicationCard
+                key={od.id}
+                od={od}
+                actions={
+                  od.status === 'hod_approved' ? (
+                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                      <XCircle className="mr-1 h-3.5 w-3.5" />
+                      Revoke Pass
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+
+        <RevokeOdDialog
+          od={revokeTarget}
+          actingRole="mentor"
+          onClose={() => setRevokeTarget(null)}
+          onRevoked={async () => {
+            await queryClient.invalidateQueries({ queryKey: ['mentor-individual-history', studentId] });
+            await queryClient.invalidateQueries({ queryKey: ['mentor-ods'] });
+          }}
+        />
+      </div>
+    </AppShell>
+  );
+}
+
+export function MentorRecordsPage({
+  mode,
+}: {
+  mode: 'approved' | 'rejected' | 'revoked';
+}) {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const menteesQuery = useMyMenteeIds(user?.id);
+  const menteeIds = useMemo(
+    () => new Set((menteesQuery.data ?? []).map((m) => m.student_id)),
+    [menteesQuery.data],
+  );
+  const deptName = menteesQuery.data?.[0]?.department_name;
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
+
+  const odsQuery = useQuery({
+    queryKey: ['mentor-records', mode, user?.id],
+    enabled: Boolean(user?.id && isSupabaseConfigured),
+    queryFn: () => fetchOdApplications(),
+  });
+
+  const scoped = useMemo(() => {
+    const menteeOds = (odsQuery.data ?? []).filter((o) => menteeIds.has(o.student_id));
+    if (mode === 'approved') {
+      return menteeOds.filter((o) =>
+        ['mentor_approved', 'ahod_approved', 'hod_approved'].includes(o.status),
+      );
+    }
+    if (mode === 'rejected') return menteeOds.filter((o) => o.status === 'rejected');
+    return menteeOds.filter((o) => o.status === 'revoked');
+  }, [odsQuery.data, menteeIds, mode]);
+
+  const filtered = useMemo(() => applyOdFilters(scoped, filters), [scoped, filters]);
+  const title =
+    mode === 'approved'
+      ? 'Approved Mentee ODs'
+      : mode === 'rejected'
+        ? 'Rejected Mentee ODs'
+        : 'Revoked Mentee Passes';
+
+  return (
+    <AppShell
+      title={title}
+      breadcrumbs={[{ label: 'Mentor', to: '/mentor/dashboard' }, { label: title }]}
+    >
+      <div className="space-y-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filtered.length}
+          showDepartment={false}
+          lockedDepartmentName={deptName}
+          showAcademicFilters
+        />
+        {odsQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : filtered.length === 0 ? (
+          <EmptyStateCard title={`No ${mode} records`} description="No mentee OD records match your filters." />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {filtered.map((od) => (
+              <ODApplicationCard
+                key={od.id}
+                od={od}
+                actions={
+                  mode === 'approved' && od.status === 'hod_approved' ? (
+                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                      <XCircle className="mr-1 h-3.5 w-3.5" />
+                      Revoke Pass
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+
+        <RevokeOdDialog
+          od={revokeTarget}
+          actingRole="mentor"
+          onClose={() => setRevokeTarget(null)}
+          onRevoked={async () => {
+            await queryClient.invalidateQueries({ queryKey: ['mentor-records'] });
+            await queryClient.invalidateQueries({ queryKey: ['mentor-ods'] });
+          }}
+        />
+      </div>
+    </AppShell>
+  );
+}
+
 export function MentorHistoryPage() {
   const { user } = useAuth();
-  const [selectedStudentId, setSelectedStudentId] = useState('');
+  const [searchParams] = useSearchParams();
+  const [selectedStudentId, setSelectedStudentId] = useState(searchParams.get('student') ?? '');
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const menteesQuery = useMyMenteeIds(user?.id);
   const mentees = menteesQuery.data ?? [];
-  const menteeIds = new Set(mentees.map((m) => m.student_id));
+  const menteeIds = useMemo(() => new Set(mentees.map((m) => m.student_id)), [mentees]);
 
   const odsQuery = useQuery({
     queryKey: ['mentor-history-ods', user?.id],
@@ -503,11 +756,14 @@ export function MentorHistoryPage() {
     queryFn: () => fetchOdApplications(),
   });
 
-  const history = (odsQuery.data ?? []).filter((o) => {
-    if (!menteeIds.has(o.student_id)) return false;
-    if (selectedStudentId && o.student_id !== selectedStudentId) return false;
-    return true;
-  });
+  const history = useMemo(() => {
+    const base = (odsQuery.data ?? []).filter((o) => {
+      if (!menteeIds.has(o.student_id)) return false;
+      if (selectedStudentId && o.student_id !== selectedStudentId) return false;
+      return true;
+    });
+    return applyOdFilters(base, filters);
+  }, [odsQuery.data, menteeIds, selectedStudentId, filters]);
 
   return (
     <AppShell
@@ -530,6 +786,16 @@ export function MentorHistoryPage() {
             ))}
           </select>
         </div>
+
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={history.length}
+          showDepartment={false}
+          lockedDepartmentName={mentees[0]?.department_name}
+          showStatus
+          showAcademicFilters
+        />
 
         {odsQuery.isLoading ? (
           <CardSkeleton count={4} />

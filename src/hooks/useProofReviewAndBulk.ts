@@ -111,7 +111,53 @@ export function useProofReviewAndBulk(userId: string | undefined, activeRole: st
     });
   };
 
+  const selectAllFiltered = (items: OdApplication[]) => {
+    const next: Record<string, boolean> = {};
+    items.forEach((o) => {
+      next[o.id] = true;
+    });
+    setSelectedIds(next);
+  };
+
   const clearSelection = () => setSelectedIds({});
+
+  const runIntelligentBulkApprove = async (
+    candidateList: OdApplication[],
+    options: { allowUnreviewedException: boolean; reason: string },
+  ): Promise<BulkResultSummary | undefined> => {
+    if (candidateList.length === 0) return undefined;
+    setBulkBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('bulk_decide_od_records_v2', {
+        p_od_ids: candidateList.map((o) => o.id),
+        p_role: activeRole,
+        p_decision: 'approve',
+        p_remarks: options.reason.trim(),
+        p_allow_unreviewed_exception: options.allowUnreviewedException,
+        p_exception_reason: options.allowUnreviewedException ? options.reason.trim() : null,
+      });
+      if (error) throw error;
+      const res = data as {
+        succeeded: number;
+        failed: number;
+        errors: Array<{ od_id: string; error: string }>;
+      };
+      toast.success(`Batch processed: ${res.succeeded} approved, ${res.failed} failed.`);
+      clearSelection();
+      return {
+        total: candidateList.length,
+        succeeded: res.succeeded,
+        failed: res.failed,
+        blockedUnviewed: 0,
+        results: (res.errors ?? []).map((e) => ({ id: e.od_id, status: 'failed', error: e.error })),
+      };
+    } catch (err) {
+      toast.error(extractErrorMessage(err, 'Intelligent bulk approval failed.'));
+      return undefined;
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const runBulkApprove = async (
     candidateList: OdApplication[],
@@ -162,8 +208,10 @@ export function useProofReviewAndBulk(userId: string | undefined, activeRole: st
     selectedIds,
     toggleSelect,
     selectAllPage,
+    selectAllFiltered,
     clearSelection,
     runBulkApprove,
+    runIntelligentBulkApprove,
     bulkBusy,
   };
 }

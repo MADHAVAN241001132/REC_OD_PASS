@@ -13,6 +13,7 @@ import {
 } from '@/components/shared/cards';
 import {
   AdvancedFilters,
+  applyOdFilters,
   EMPTY_FILTERS,
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
@@ -35,23 +36,7 @@ export function AdminOdRecordsPage() {
     queryFn: () => fetchOdApplications(),
   });
 
-  const filtered = (odQuery.data ?? []).filter((r) => {
-    if (filters.department && r.department_name !== filters.department) return false;
-    if (filters.odType && r.od_type !== filters.odType) return false;
-    if (filters.statuses.length > 0 && !filters.statuses.includes(r.status)) return false;
-    if (filters.fromDate && r.end_date < filters.fromDate) return false;
-    if (filters.toDate && r.start_date > filters.toDate) return false;
-    const q = filters.search.trim().toLowerCase();
-    if (
-      q &&
-      !`${r.student_name} ${r.roll_no} ${r.event_or_activity_name} ${r.reason}`
-        .toLowerCase()
-        .includes(q)
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const filtered = applyOdFilters(odQuery.data ?? [], filters);
 
   return (
     <AppShell
@@ -63,6 +48,9 @@ export function AdminOdRecordsPage() {
           value={filters}
           onChange={setFilters}
           matchingCount={filtered.length}
+          showDepartment
+          showStatus
+          showAcademicFilters
         />
         {odQuery.isLoading ? (
           <CardSkeleton count={6} />

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -17,6 +18,13 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   CardSkeleton,
   EmptyStateCard,
@@ -219,8 +227,27 @@ export function FacultyDashboard() {
   );
 }
 
+const DAY_LABELS: Record<number, string> = {
+  1: 'Monday',
+  2: 'Tuesday',
+  3: 'Wednesday',
+  4: 'Thursday',
+  5: 'Friday',
+  6: 'Saturday',
+  7: 'Sunday',
+};
+
 export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
   const { user } = useAuth();
+  const { dateStr: todayIST, dayOfWeek, timeStr } = getISTParts();
+  const nowMinutes = toMinutes(timeStr);
+  const [selectedPeriod, setSelectedPeriod] = useState<{
+    period_number: number;
+    class_id: string;
+    subject_code?: string;
+    subject_name?: string;
+    class_name?: string;
+  } | null>(null);
 
   const facQuery = useFacultyProfile(user?.id);
   const ttQuery = useQuery({
@@ -235,10 +262,138 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
     queryFn: fetchFacultyOdNotifications,
   });
 
+  const todayPeriods = useMemo(
+    () =>
+      (ttQuery.data ?? [])
+        .filter((p) => p.day_of_week === dayOfWeek)
+        .sort((a, b) => a.period_number - b.period_number),
+    [ttQuery.data, dayOfWeek],
+  );
+
+  const todayNotifs = useMemo(
+    () =>
+      (notifsQuery.data ?? []).filter(
+        (n) => n.od_date === todayIST && n.is_valid && !n.pass_is_revoked,
+      ),
+    [notifsQuery.data, todayIST],
+  );
+
+  const selectedPeriodNotifs = useMemo(() => {
+    if (!selectedPeriod) return [];
+    return todayNotifs.filter(
+      (n) =>
+        n.period_number === selectedPeriod.period_number &&
+        n.class_id === selectedPeriod.class_id,
+    );
+  }, [todayNotifs, selectedPeriod]);
+
+  if (mode === 'today') {
+    return (
+      <AppShell
+        title="Today's Timetable"
+        breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: "Today's Timetable" }]}
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-primary-container">
+                {DAY_LABELS[dayOfWeek] ?? 'Today'} • {todayIST} IST
+              </span>
+              <h2 className="text-base font-extrabold text-text-primary">
+                {facQuery.data?.full_name || user?.full_name} — Today&apos;s Classes ({todayPeriods.length})
+              </h2>
+            </div>
+            <Link to="/faculty/timetable/weekly">
+              <Button variant="outline" size="sm">
+                <Calendar className="mr-1.5 h-4 w-4" />
+                View Full Weekly Timetable
+              </Button>
+            </Link>
+          </div>
+
+          {ttQuery.isLoading ? (
+            <CardSkeleton count={4} />
+          ) : todayPeriods.length === 0 ? (
+            <EmptyStateCard
+              title="No classes scheduled today"
+              description={`You have no timetable periods assigned for ${DAY_LABELS[dayOfWeek] ?? 'today'}.`}
+            />
+          ) : (
+            <ResponsiveCardGrid variant="detail">
+              {todayPeriods.map((period) => {
+                const isCur =
+                  nowMinutes >= toMinutes(period.start_time) &&
+                  nowMinutes <= toMinutes(period.end_time);
+                const odCnt = new Set(
+                  todayNotifs
+                    .filter((n) => n.period_number === period.period_number && n.class_id === period.class_id)
+                    .map((n) => n.student_id),
+                ).size;
+                return (
+                  <TimetablePeriodCard
+                    key={period.id}
+                    period={period}
+                    isCurrent={isCur}
+                    odCount={odCnt}
+                    onViewOdList={() =>
+                      setSelectedPeriod({
+                        period_number: period.period_number,
+                        class_id: period.class_id,
+                        subject_code: period.subject_code,
+                        subject_name: period.subject_name,
+                        class_name: period.class_name,
+                      })
+                    }
+                  />
+                );
+              })}
+            </ResponsiveCardGrid>
+          )}
+
+          <Dialog open={Boolean(selectedPeriod)} onOpenChange={(o) => !o && setSelectedPeriod(null)}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>
+                  Period {selectedPeriod?.period_number} — {selectedPeriod?.subject_code}{' '}
+                  {selectedPeriod?.class_name ? `(${selectedPeriod.class_name})` : ''}
+                </DialogTitle>
+                <DialogDescription>
+                  Students with valid HOD-approved OD overlapping this period on {todayIST}.
+                </DialogDescription>
+              </DialogHeader>
+              {selectedPeriodNotifs.length === 0 ? (
+                <p className="text-sm text-text-muted py-4">No students on approved OD for this period today.</p>
+              ) : (
+                <div className="space-y-2 max-h-80 overflow-y-auto">
+                  {selectedPeriodNotifs.map((n) => (
+                    <div
+                      key={n.id}
+                      className="rounded-lg border border-border-subtle bg-surface-container-low p-3 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-text-primary">
+                          {n.student_name} ({n.roll_no})
+                        </span>
+                        <Badge variant="approved">{n.pass_code || 'Approved'}</Badge>
+                      </div>
+                      <p className="text-text-muted">
+                        Overlap: {formatTime12h(n.overlap_start)} – {formatTime12h(n.overlap_end)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        </div>
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell
-      title={mode === 'today' ? "Today's Timetable" : 'Weekly Teaching Timetable'}
-      breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Timetable' }]}
+      title="Weekly Teaching Timetable"
+      breadcrumbs={[{ label: 'Faculty', to: '/faculty/dashboard' }, { label: 'Weekly Timetable' }]}
     >
       <div className="space-y-4">
         {ttQuery.isLoading ? (
@@ -246,7 +401,7 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
         ) : (
           <WeeklyTimetableGrid
             mode="faculty"
-            initialViewLayout={mode === 'today' ? 'daily' : 'weekly'}
+            initialViewLayout="weekly"
             periods={ttQuery.data ?? []}
             facultyNotifications={notifsQuery.data ?? []}
             facultyNameOverride={facQuery.data?.full_name || user?.full_name}
@@ -370,10 +525,31 @@ export function FacultyOdNotificationsPage() {
 }
 
 export function FacultyClassSummaryPage() {
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
   const { dateStr: todayIST } = getISTParts();
   const [date, setDate] = useState(todayIST);
-  const [periodNum, setPeriodNum] = useState('');
+  const [subjectFilter, setSubjectFilter] = useState('');
+  const [classFilter, setClassFilter] = useState('');
+  const [periodNum, setPeriodNum] = useState(searchParams.get('period') ?? '');
   const [studentSearch, setStudentSearch] = useState('');
+
+  const facQuery = useFacultyProfile(user?.id);
+  const ttQuery = useQuery({
+    queryKey: ['faculty-tt-subjects', facQuery.data?.id],
+    enabled: Boolean(facQuery.data?.id && isSupabaseConfigured),
+    queryFn: () => fetchTimetablePeriods({ facultyId: facQuery.data!.id }),
+  });
+
+  const assignedSubjects = useMemo(() => {
+    const map = new Map<string, { code: string; name: string }>();
+    for (const p of ttQuery.data ?? []) {
+      if (p.subject_code && !map.has(p.subject_code)) {
+        map.set(p.subject_code, { code: p.subject_code, name: p.subject_name || p.subject_code });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code));
+  }, [ttQuery.data]);
 
   const summaryQuery = useQuery({
     queryKey: ['faculty-class-summary', date, periodNum],
@@ -405,17 +581,31 @@ export function FacultyClassSummaryPage() {
     },
   });
 
+  const classOptions = useMemo(
+    () =>
+      Array.from(new Set((summaryQuery.data ?? []).map((r) => r.class_name).filter(Boolean))).sort(),
+    [summaryQuery.data],
+  );
+
   const filteredRows = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
-    return (summaryQuery.data ?? []).filter(
-      (r) =>
-        !q ||
-        r.student_name.toLowerCase().includes(q) ||
-        r.roll_no.toLowerCase().includes(q) ||
-        r.subject_code.toLowerCase().includes(q) ||
-        r.pass_id.toLowerCase().includes(q),
-    );
-  }, [summaryQuery.data, studentSearch]);
+    return (summaryQuery.data ?? []).filter((r) => {
+      if (subjectFilter && r.subject_code !== subjectFilter) return false;
+      if (classFilter && r.class_name !== classFilter) return false;
+      if (
+        q &&
+        !r.student_name.toLowerCase().includes(q) &&
+        !r.roll_no.toLowerCase().includes(q) &&
+        !r.subject_code.toLowerCase().includes(q) &&
+        !r.subject_name.toLowerCase().includes(q) &&
+        !r.pass_id.toLowerCase().includes(q) &&
+        !r.event_or_activity_name.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [summaryQuery.data, studentSearch, subjectFilter, classFilter]);
 
   const uniqueStudents = useMemo(
     () => new Set(filteredRows.map((r) => r.student_id)).size,
@@ -431,7 +621,7 @@ export function FacultyClassSummaryPage() {
         <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <Input
-              placeholder="Search student, roll no, subject, pass ID..."
+              placeholder="Search student, roll no, event, pass ID..."
               value={studentSearch}
               onChange={(e) => setStudentSearch(e.target.value)}
               className="w-60 h-11"
@@ -443,18 +633,38 @@ export function FacultyClassSummaryPage() {
               className="w-44 h-11"
             />
             <select
-              aria-label="Filter by period"
-              value={periodNum}
-              onChange={(e) => setPeriodNum(e.target.value)}
-              className="h-11 rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm"
+              aria-label="Filter by assigned subject"
+              value={subjectFilter}
+              onChange={(e) => setSubjectFilter(e.target.value)}
+              className="h-11 rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm max-w-xs"
             >
-              <option value="">All My Periods</option>
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
-                <option key={p} value={p}>
-                  Period {p}
+              <option value="">All My Subjects</option>
+              {assignedSubjects.map((sub) => (
+                <option key={sub.code} value={sub.code}>
+                  {sub.code} — {sub.name}
                 </option>
               ))}
             </select>
+            {classOptions.length > 0 && (
+              <select
+                aria-label="Filter by class"
+                value={classFilter}
+                onChange={(e) => setClassFilter(e.target.value)}
+                className="h-11 rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm"
+              >
+                <option value="">All Classes</option>
+                {classOptions.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            )}
+            {periodNum && (
+              <Button type="button" size="sm" variant="ghost" onClick={() => setPeriodNum('')}>
+                Clear Period P{periodNum}
+              </Button>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="lavender">

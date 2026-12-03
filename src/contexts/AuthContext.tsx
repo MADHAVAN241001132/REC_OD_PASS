@@ -37,7 +37,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [{ data: profile, error: pErr }, { data: rpcRoles, error: rpcErr }] = await Promise.all([
       supabase
         .from('profiles')
-        .select('id, full_name, email, phone_number, phone_verified, is_active, must_change_password, created_at')
+        .select('id, full_name, email, phone_number, phone_verified, avatar_url, is_active, must_change_password, created_at')
         .eq('id', userId)
         .maybeSingle(),
       supabase.rpc('get_my_active_roles'),
@@ -103,8 +103,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const activeRole =
       storedRole && normalizedRoles.some((r) => r.role === storedRole) ? storedRole : primaryRole;
 
+    let resolvedAvatarUrl: string | null = null;
+    if (profile.avatar_url) {
+      if (profile.avatar_url.startsWith('http')) {
+        resolvedAvatarUrl = profile.avatar_url;
+      } else {
+        const { data: signed } = await supabase.storage
+          .from('profile-avatars')
+          .createSignedUrl(profile.avatar_url, 3600);
+        resolvedAvatarUrl = signed?.signedUrl ?? null;
+      }
+    }
+
     return {
       ...profile,
+      avatar_url: resolvedAvatarUrl,
       role: activeRole,
       roles: normalizedRoles,
     };

@@ -62,6 +62,7 @@ import {
 import {
   CreateEventPage,
   EventHeadDashboard,
+  EventHeadRecordsPage,
   EventHeadRetrospectivePage,
   EventTrackingPage,
   ManageEventParticipantsPage,
@@ -72,15 +73,17 @@ import {
   ClassInchargeAnalyticsPage,
   ClassInchargeDashboard,
   ClassInchargePendingPage,
+  ClassInchargeRecordsPage,
   ClassInchargeStudentsPage,
-  ClassInchargeTimetablePage,
 } from '@/features/class-incharge/ClassInchargePortal';
 
 import {
   MentorDashboard,
   MentorHistoryPage,
+  MentorIndividualHistoryPage,
   MentorMenteesPage,
   MentorPendingPage,
+  MentorRecordsPage,
 } from '@/features/mentor/MentorPortal';
 
 import {
@@ -174,8 +177,11 @@ export function App() {
             <Route element={<ProtectedRoute allowedRoles={['class_incharge']} />}>
               <Route path="/class-incharge/dashboard" element={<ClassInchargeDashboard />} />
               <Route path="/class-incharge/pending" element={<ClassInchargePendingPage />} />
+              <Route path="/class-incharge/approved" element={<ClassInchargeRecordsPage mode="approved" />} />
+              <Route path="/class-incharge/rejected" element={<ClassInchargeRecordsPage mode="rejected" />} />
+              <Route path="/class-incharge/revoked" element={<ClassInchargeRecordsPage mode="revoked" />} />
               <Route path="/class-incharge/students" element={<ClassInchargeStudentsPage />} />
-              <Route path="/class-incharge/timetable" element={<ClassInchargeTimetablePage />} />
+              <Route path="/class-incharge/timetable" element={<Navigate to="/class-incharge/dashboard" replace />} />
               <Route path="/class-incharge/analytics" element={<ClassInchargeAnalyticsPage />} />
             </Route>
 
@@ -183,7 +189,11 @@ export function App() {
             <Route element={<ProtectedRoute allowedRoles={['mentor']} />}>
               <Route path="/mentor/dashboard" element={<MentorDashboard />} />
               <Route path="/mentor/pending" element={<MentorPendingPage />} />
+              <Route path="/mentor/approved" element={<MentorRecordsPage mode="approved" />} />
+              <Route path="/mentor/rejected" element={<MentorRecordsPage mode="rejected" />} />
+              <Route path="/mentor/revoked" element={<MentorRecordsPage mode="revoked" />} />
               <Route path="/mentor/mentees" element={<MentorMenteesPage />} />
+              <Route path="/mentor/mentees/:studentId" element={<MentorIndividualHistoryPage />} />
               <Route path="/mentor/history" element={<MentorHistoryPage />} />
             </Route>
 
@@ -193,6 +203,7 @@ export function App() {
               <Route path="/ahod/pending" element={<AhodListPage mode="pending" />} />
               <Route path="/ahod/approved" element={<AhodListPage mode="approved" />} />
               <Route path="/ahod/rejected" element={<AhodListPage mode="rejected" />} />
+              <Route path="/ahod/revoked" element={<AhodListPage mode="revoked" />} />
               <Route path="/ahod/students" element={<AhodStudentsPage />} />
             </Route>
 
@@ -220,6 +231,9 @@ export function App() {
                 element={<ManageEventParticipantsPage />}
               />
               <Route path="/event-head/tracking" element={<EventTrackingPage />} />
+              <Route path="/event-head/approved" element={<EventHeadRecordsPage mode="approved" />} />
+              <Route path="/event-head/rejected" element={<EventHeadRecordsPage mode="rejected" />} />
+              <Route path="/event-head/revoked" element={<EventHeadRecordsPage mode="revoked" />} />
             </Route>
 
             {/* Fallback */}

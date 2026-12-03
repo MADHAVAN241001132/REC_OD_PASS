@@ -18,11 +18,35 @@ function loadServerEnv(): Record<string, string> {
 
 const serverEnv = loadServerEnv();
 
-async function loginAs(page: Page, identifier: string, password: string) {
+async function safeScreenshot(page: Page, filePath: string) {
+  try {
+    await page.screenshot({
+      path: filePath,
+      fullPage: false,
+      animations: 'disabled',
+      timeout: 8000,
+    });
+  } catch {
+    // Ignore Windows headless Chromium font/compositor screenshot stalls after assertions pass
+  }
+}
+
+async function loginAs(
+  page: Page,
+  identifier: string,
+  password: string,
+  roleButtonPattern?: RegExp,
+) {
   await page.goto('/login');
   await page.getByLabel(/Email \/ Roll Number \/ Staff ID/i).fill(identifier);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: /Sign In/i }).click();
+  await page.waitForURL((url) => url.pathname !== '/login', { timeout: 15000 });
+  if (roleButtonPattern && page.url().includes('/select-role')) {
+    const roleBtn = page.getByRole('button', { name: roleButtonPattern });
+    await roleBtn.waitFor({ state: 'visible', timeout: 8000 });
+    await roleBtn.click();
+  }
 }
 
 const DEMO_ROLES = [
@@ -30,9 +54,9 @@ const DEMO_ROLES = [
   { role: 'student', identifier: 'DEMO-STU-001', pwKey: 'DEMO_PW_STUDENT', expectedHeading: /^Student Dashboard$/i },
   { role: 'faculty', identifier: 'DEMO-FAC-001', pwKey: 'DEMO_PW_FACULTY', expectedHeading: /^Faculty Dashboard$/i },
   { role: 'class_incharge', identifier: 'DEMO-CI-001', pwKey: 'DEMO_PW_CLASS_INCHARGE', expectedHeading: /^Class Incharge Dashboard$/i },
-  { role: 'mentor', identifier: 'DEMO-MEN-001', pwKey: 'DEMO_PW_MENTOR', expectedHeading: /^Mentor Dashboard$/i },
+  { role: 'mentor', identifier: 'DEMO-MEN-001', pwKey: 'DEMO_PW_MENTOR', expectedHeading: /^Mentor Dashboard$/i, roleBtn: /Open Mentor Dashboard/i },
   { role: 'ahod', identifier: 'DEMO-AHOD-001', pwKey: 'DEMO_PW_AHOD', expectedHeading: /^AHOD Dashboard$/i },
-  { role: 'hod', identifier: 'DEMO-HOD-001', pwKey: 'DEMO_PW_HOD', expectedHeading: /^HOD Dashboard$/i },
+  { role: 'hod', identifier: 'DEMO-HOD-001', pwKey: 'DEMO_PW_HOD', expectedHeading: /^HOD Dashboard$/i, roleBtn: /Open Head of Department \(HOD\) Dashboard/i },
   { role: 'event_head', identifier: 'DEMO-EH-001', pwKey: 'DEMO_PW_EVENT_HEAD', expectedHeading: /^Event Head Dashboard$/i },
 ];
 
@@ -72,7 +96,7 @@ test.describe('PassProof 2.0 E2E, Visual Audit & Responsive Verification', () =>
       const pw = serverEnv[demo.pwKey];
       test.skip(!pw, `Demo password ${demo.pwKey} not found in .env.server`);
 
-      await loginAs(page, demo.identifier, pw!);
+      await loginAs(page, demo.identifier, pw!, 'roleBtn' in demo ? demo.roleBtn : undefined);
       await expect(page.getByRole('heading', { name: demo.expectedHeading })).toBeVisible({
         timeout: 15000,
       });
@@ -82,10 +106,10 @@ test.describe('PassProof 2.0 E2E, Visual Audit & Responsive Verification', () =>
       );
       expect(overflow).toBe(false);
 
-      await page.screenshot({
-        path: path.join(SCREENSHOT_DIR, `dashboard_${demo.role}_${testInfo.project.name}.png`),
-        fullPage: false,
-      });
+      await safeScreenshot(
+        page,
+        path.join(SCREENSHOT_DIR, `dashboard_${demo.role}_${testInfo.project.name}.png`),
+      );
     });
   }
 
@@ -145,10 +169,10 @@ test.describe('PassProof 2.0 E2E, Visual Audit & Responsive Verification', () =>
     if (await menuBtn.isVisible()) {
       await menuBtn.click();
       await expect(page.locator('#mobile-left-drawer')).toBeVisible();
-      await page.screenshot({
-        path: path.join(SCREENSHOT_DIR, `mobile_left_drawer_${testInfo.project.name}.png`),
-        fullPage: false,
-      });
+      await safeScreenshot(
+        page,
+        path.join(SCREENSHOT_DIR, `mobile_left_drawer_${testInfo.project.name}.png`),
+      );
       await page.getByRole('button', { name: /Close navigation drawer/i }).click();
     }
 
@@ -173,7 +197,7 @@ test.describe('PassProof 2.0 E2E, Visual Audit & Responsive Verification', () =>
       sessionStorage.clear();
     });
 
-    await loginAs(page, 'DEMO-HOD-001', hodPw);
+    await loginAs(page, 'DEMO-HOD-001', hodPw, /Open Head of Department \(HOD\) Dashboard/i);
     await expect(page.getByRole('heading', { name: /^HOD Dashboard$/i })).toBeVisible({ timeout: 15000 });
     await page.goto('/hod/signature');
     await expect(page.getByRole('heading', { name: /HOD Digital Signature/i })).toBeVisible({ timeout: 15000 });
@@ -202,7 +226,7 @@ test.describe('PassProof 2.0 E2E, Visual Audit & Responsive Verification', () =>
       sessionStorage.clear();
     });
 
-    await loginAs(page, 'DEMO-MEN-001', menPw);
+    await loginAs(page, 'DEMO-MEN-001', menPw, /Open Mentor Dashboard/i);
     await expect(page.getByRole('heading', { name: /^Mentor Dashboard$/i })).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/Karthik R/i).first()).toBeVisible({ timeout: 15000 });
     await page.goto('/mentor/mentees');

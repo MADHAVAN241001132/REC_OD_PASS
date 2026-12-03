@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AdvancedFilters,
+  applyOdFilters,
   EMPTY_FILTERS,
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
+import { useAuth } from '@/contexts/AuthContext';
 import {
   Bar,
   BarChart,
@@ -33,14 +35,22 @@ import { extractErrorMessage } from '@/lib/utils';
 const CHART_COLORS = ['#681B91', '#E9B949', '#1E7E34', '#D32F2F', '#4C0070'];
 
 export function HodAnalyticsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/admin' }) {
+  const { user } = useAuth();
+  const hodRole = user?.roles.find((r) => r.role === 'hod');
+  const hodDeptId = hodRole?.department_id ?? null;
+  const hodDeptName = hodRole?.department_name ?? undefined;
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const odQuery = useQuery({
-    queryKey: ['analytics-ods'],
+    queryKey: ['analytics-ods', basePath, hodDeptId],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications(),
   });
 
   const analytics = useMemo(() => {
-    const rows = odQuery.data ?? [];
+    const scoped = (odQuery.data ?? []).filter(
+      (r) => basePath !== '/hod' || !hodDeptId || r.department_id === hodDeptId,
+    );
+    const rows = applyOdFilters(scoped, filters);
     const byDeptMap = new Map<string, number>();
     const byStatusMap = new Map<string, number>();
     const byStudentMap = new Map<string, { name: string; rollNo: string; count: number }>();
@@ -64,6 +74,7 @@ export function HodAnalyticsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/
     }
 
     return {
+      totalCount: rows.length,
       byDept: Array.from(byDeptMap.entries()).map(([name, count]) => ({ name, count })),
       byType: [
         { name: 'Individual OD', value: individual },
@@ -74,7 +85,7 @@ export function HodAnalyticsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/
         .sort((a, b) => b.count - a.count)
         .slice(0, 5),
     };
-  }, [odQuery.data]);
+  }, [odQuery.data, basePath, hodDeptId, filters]);
 
   return (
     <AppShell
@@ -84,6 +95,17 @@ export function HodAnalyticsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/
         { label: 'Analytics' },
       ]}
     >
+      <div className="mb-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={analytics.totalCount}
+          showDepartment={basePath === '/admin'}
+          lockedDepartmentName={basePath === '/hod' ? hodDeptName : undefined}
+          showStatus
+          showAcademicFilters
+        />
+      </div>
       {odQuery.isLoading ? (
         <CardSkeleton count={4} />
       ) : odQuery.isError ? (
@@ -171,32 +193,23 @@ export function HodAnalyticsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/
 }
 
 export function HodReportsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/admin' }) {
+  const { user } = useAuth();
+  const hodRole = user?.roles.find((r) => r.role === 'hod');
+  const hodDeptId = hodRole?.department_id ?? null;
+  const hodDeptName = hodRole?.department_name ?? undefined;
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const odQuery = useQuery({
-    queryKey: ['reports-ods'],
+    queryKey: ['reports-ods', basePath, hodDeptId],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications(),
   });
 
   const rows = useMemo(() => {
-    return (odQuery.data ?? []).filter((r) => {
-      if (filters.department && r.department_name !== filters.department) return false;
-      if (filters.odType && r.od_type !== filters.odType) return false;
-      if (filters.statuses.length > 0 && !filters.statuses.includes(r.status)) return false;
-      if (filters.fromDate && r.end_date < filters.fromDate) return false;
-      if (filters.toDate && r.start_date > filters.toDate) return false;
-      const q = filters.search.trim().toLowerCase();
-      if (
-        q &&
-        !`${r.student_name} ${r.roll_no} ${r.event_or_activity_name} ${r.reason}`
-          .toLowerCase()
-          .includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [odQuery.data, filters]);
+    const scoped = (odQuery.data ?? []).filter(
+      (r) => basePath !== '/hod' || !hodDeptId || r.department_id === hodDeptId,
+    );
+    return applyOdFilters(scoped, filters);
+  }, [odQuery.data, filters, basePath, hodDeptId]);
   const flatRows = rows.map((r) => ({
     Roll_No: r.roll_no || '-',
     Student_Name: r.student_name || '-',
@@ -225,6 +238,10 @@ export function HodReportsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/ad
           value={filters}
           onChange={setFilters}
           matchingCount={rows.length}
+          showDepartment={basePath === '/admin'}
+          lockedDepartmentName={basePath === '/hod' ? hodDeptName : undefined}
+          showStatus
+          showAcademicFilters
         />
       <ResponsiveCardGrid variant="detail">
         <ReportCard

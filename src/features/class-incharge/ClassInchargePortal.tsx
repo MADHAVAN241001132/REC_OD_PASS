@@ -1,19 +1,23 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   BarChart3,
-  BookOpen,
   Building2,
   Calendar,
   CheckSquare,
   ClipboardList,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
   User,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -32,13 +36,16 @@ import {
   StatCard,
   StudentCard,
 } from '@/components/shared/cards';
+import { fetchOdApplications } from '@/services/passproofService';
 import {
-  fetchOdApplications,
-  fetchTimetablePeriods,
-} from '@/services/passproofService';
+  AdvancedFilters,
+  applyOdFilters,
+  EMPTY_FILTERS,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
-import { WeeklyTimetableGrid } from '@/components/shared/WeeklyTimetableGrid';
+import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage, getISTParts } from '@/lib/utils';
@@ -144,18 +151,28 @@ export function ClassInchargeDashboard() {
             primaryEmphasis
           />
           <FeatureCard
+            title="Approved Records"
+            description="View approved class ODs and revoke passes if needed."
+            icon={ShieldCheck}
+            to="/class-incharge/approved"
+            count={classOds.filter((o) => o.status === 'hod_approved').length}
+            countLabel="approved"
+          />
+          <FeatureCard
+            title="Rejected & Revoked"
+            description="Review rejected applications and revoked passes."
+            icon={ShieldAlert}
+            to="/class-incharge/revoked"
+            count={classOds.filter((o) => o.status === 'revoked').length}
+            countLabel="revoked"
+          />
+          <FeatureCard
             title="Class Students"
             description="View student roster and OD participation."
             icon={Users}
             to="/class-incharge/students"
             count={studentsQuery.data?.length ?? 0}
             countLabel="students"
-          />
-          <FeatureCard
-            title="Class Timetable"
-            description="View published class schedule across Monday–Saturday."
-            icon={BookOpen}
-            to="/class-incharge/timetable"
           />
           <FeatureCard
             title="OD Analytics"
@@ -185,8 +202,12 @@ export function ClassInchargePendingPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const assignQuery = useAssignedClass(user?.id);
-  const cls = assignQuery.data?.classes as { id: string } | null;
+  const cls = assignQuery.data?.classes as {
+    id: string;
+    departments?: { name?: string };
+  } | null;
 
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -197,9 +218,20 @@ export function ClassInchargePendingPage() {
     queryFn: () => fetchOdApplications({ statuses: ['pending_class_incharge'] }),
   });
 
-  const pendingList = (odsQuery.data ?? []).filter((o) => !cls?.id || o.class_id === cls.id);
+  const pendingList = useMemo(
+    () => (odsQuery.data ?? []).filter((o) => !cls?.id || o.class_id === cls.id),
+    [odsQuery.data, cls?.id],
+  );
   const prb = useProofReviewAndBulk(user?.id, 'class_incharge');
-  const selectedList = pendingList.filter((o) => prb.selectedIds[o.id]);
+  const reviewedMap = useMemo(
+    () => Object.fromEntries(pendingList.map((o) => [o.id, prb.isProofViewed(o)])),
+    [pendingList, prb],
+  );
+  const filteredList = useMemo(
+    () => applyOdFilters(pendingList, filters, reviewedMap),
+    [pendingList, filters, reviewedMap],
+  );
+  const selectedList = filteredList.filter((o) => prb.selectedIds[o.id]);
 
   const handleViewProof = (od: OdApplication) => {
     void prb.openProofViewer(od);
@@ -258,23 +290,37 @@ export function ClassInchargePendingPage() {
       ]}
     >
       <div className="space-y-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredList.length}
+          showDepartment={false}
+          lockedDepartmentName={cls?.departments?.name}
+          showProofStatus
+          showAcademicFilters={false}
+          placeholder="Search student, roll no, event, or purpose..."
+        />
+
         {odsQuery.isLoading ? (
           <CardSkeleton count={4} />
-        ) : pendingList.length === 0 ? (
+        ) : filteredList.length === 0 ? (
           <EmptyStateCard
             title="No pending Advance OD requests"
-            description="All 1st-level Advance OD applications for your class have been reviewed."
+            description="No 1st-level Advance OD applications match the current filters."
           />
         ) : (
           <>
             <BulkApprovalBar
               selectedCount={selectedList.length}
-              filteredCount={pendingList.length}
+              filteredCount={filteredList.length}
               eligibleSelectedCount={selectedList.filter((o) => prb.isProofViewed(o)).length}
-              eligibleFilteredCount={pendingList.filter((o) => prb.isProofViewed(o)).length}
-              allPageSelected={pendingList.length > 0 && pendingList.every((o) => prb.selectedIds[o.id])}
-              onSelectAllPage={(c) => prb.selectAllPage(pendingList, c)}
+              eligibleFilteredCount={filteredList.filter((o) => prb.isProofViewed(o)).length}
+              allPageSelected={filteredList.length > 0 && filteredList.every((o) => prb.selectedIds[o.id])}
+              onSelectAllPage={(c) => prb.selectAllPage(filteredList, c)}
+              onSelectAllFiltered={() => prb.selectAllFiltered(filteredList)}
               onClearSelection={prb.clearSelection}
+              candidates={filteredList}
+              isProofViewed={prb.isProofViewed}
               busy={prb.bulkBusy}
               onApproveSelected={async () => {
                 const res = await prb.runBulkApprove(selectedList);
@@ -283,14 +329,20 @@ export function ClassInchargePendingPage() {
                 return res;
               }}
               onApproveAllFiltered={async () => {
-                const res = await prb.runBulkApprove(pendingList);
+                const res = await prb.runBulkApprove(filteredList);
+                await queryClient.invalidateQueries({ queryKey: ['ci-pending-ods'] });
+                await queryClient.invalidateQueries({ queryKey: ['ci-ods'] });
+                return res;
+              }}
+              onIntelligentApprove={async (ids, opts) => {
+                const res = await prb.runIntelligentBulkApprove(ids, opts);
                 await queryClient.invalidateQueries({ queryKey: ['ci-pending-ods'] });
                 await queryClient.invalidateQueries({ queryKey: ['ci-ods'] });
                 return res;
               }}
             />
             <ResponsiveCardGrid variant="detail">
-              {pendingList.map((od) => (
+              {filteredList.map((od) => (
                 <ApprovalRequestCard
                   key={od.id}
                   od={od}
@@ -355,7 +407,12 @@ export function ClassInchargePendingPage() {
 export function ClassInchargeStudentsPage() {
   const { user } = useAuth();
   const assignQuery = useAssignedClass(user?.id);
-  const cls = assignQuery.data?.classes as { id: string; display_name: string } | null;
+  const cls = assignQuery.data?.classes as {
+    id: string;
+    display_name: string;
+    departments?: { name?: string };
+  } | null;
+  const [search, setSearch] = useState('');
 
   const studentsQuery = useQuery({
     queryKey: ['ci-students', cls?.id],
@@ -367,9 +424,27 @@ export function ClassInchargeStudentsPage() {
         .eq('class_id', cls!.id)
         .order('roll_no');
       if (error) throw error;
-      return (data ?? []) as StudentRecord[];
+      return ((data ?? []) as Array<
+        StudentRecord & { departments?: { name?: string }; classes?: { display_name?: string } }
+      >).map((st) => ({
+        ...st,
+        department_name: st.departments?.name ?? st.department_name ?? cls?.departments?.name,
+        class_name: st.classes?.display_name ?? st.class_name ?? cls?.display_name,
+      })) as StudentRecord[];
     },
   });
+
+  const filteredStudents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = studentsQuery.data ?? [];
+    if (!q) return list;
+    return list.filter(
+      (st) =>
+        st.full_name.toLowerCase().includes(q) ||
+        st.roll_no.toLowerCase().includes(q) ||
+        (st.email ?? '').toLowerCase().includes(q),
+    );
+  }, [studentsQuery.data, search]);
 
   return (
     <AppShell
@@ -379,60 +454,139 @@ export function ClassInchargeStudentsPage() {
         { label: 'Class Students' },
       ]}
     >
-      {studentsQuery.isLoading ? (
-        <CardSkeleton count={6} />
-      ) : (studentsQuery.data ?? []).length === 0 ? (
-        <EmptyStateCard title="No students in class" description="No active students assigned." />
-      ) : (
-        <ResponsiveCardGrid variant="detail">
-          {(studentsQuery.data ?? []).map((st) => (
-            <StudentCard key={st.id} student={st} />
-          ))}
-        </ResponsiveCardGrid>
-      )}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-white p-3 shadow-rec-card">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search student by name, roll number, or email..."
+              className="pl-9"
+            />
+          </div>
+          <span className="text-xs font-semibold text-text-muted">
+            {filteredStudents.length} student(s)
+          </span>
+        </div>
+
+        {studentsQuery.isLoading ? (
+          <CardSkeleton count={6} />
+        ) : filteredStudents.length === 0 ? (
+          <EmptyStateCard title="No students in class" description="No students match your search." />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {filteredStudents.map((st) => (
+              <StudentCard key={st.id} student={st} />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+      </div>
     </AppShell>
   );
 }
 
-export function ClassInchargeTimetablePage() {
+export function ClassInchargeRecordsPage({
+  mode,
+}: {
+  mode: 'approved' | 'rejected' | 'revoked';
+}) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const assignQuery = useAssignedClass(user?.id);
-  const cls = assignQuery.data?.classes as { id: string } | null;
-
-  const periodsQuery = useQuery({
-    queryKey: ['ci-timetable-weekly', cls?.id],
-    enabled: Boolean(cls?.id && isSupabaseConfigured),
-    queryFn: () => fetchTimetablePeriods({ classId: cls!.id }),
-  });
+  const cls = assignQuery.data?.classes as {
+    id: string;
+    departments?: { name?: string };
+  } | null;
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
 
   const odsQuery = useQuery({
-    queryKey: ['ci-timetable-approved-ods', cls?.id],
+    queryKey: ['ci-records', mode, cls?.id],
     enabled: Boolean(cls?.id && isSupabaseConfigured),
-    queryFn: () => fetchOdApplications({ statuses: ['hod_approved'] }),
+    queryFn: () => fetchOdApplications(),
   });
 
-  const classApprovedOds = (odsQuery.data ?? []).filter(
-    (o) => o.class_id === cls?.id && o.status === 'hod_approved' && o.pass && !o.pass.is_revoked,
-  );
+  const scoped = useMemo(() => {
+    const classOds = (odsQuery.data ?? []).filter((o) => o.class_id === cls?.id);
+    if (mode === 'approved') {
+      return classOds.filter((o) =>
+        ['class_incharge_approved', 'mentor_approved', 'ahod_approved', 'hod_approved'].includes(
+          o.status,
+        ),
+      );
+    }
+    if (mode === 'rejected') {
+      return classOds.filter((o) => o.status === 'rejected');
+    }
+    return classOds.filter((o) => o.status === 'revoked');
+  }, [odsQuery.data, cls?.id, mode]);
+
+  const filtered = useMemo(() => applyOdFilters(scoped, filters), [scoped, filters]);
+
+  const title =
+    mode === 'approved'
+      ? 'Approved Class ODs'
+      : mode === 'rejected'
+        ? 'Rejected Class ODs'
+        : 'Revoked Class Passes';
 
   return (
     <AppShell
-      title="Class Timetable"
+      title={title}
       breadcrumbs={[
         { label: 'Class Incharge', to: '/class-incharge/dashboard' },
-        { label: 'Timetable' },
+        { label: title },
       ]}
     >
       <div className="space-y-4">
-        {periodsQuery.isLoading ? (
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filtered.length}
+          showDepartment={false}
+          lockedDepartmentName={cls?.departments?.name}
+          showAcademicFilters
+        />
+        {odsQuery.isLoading ? (
           <CardSkeleton count={4} />
-        ) : (
-          <WeeklyTimetableGrid
-            mode="staff"
-            periods={periodsQuery.data ?? []}
-            staffApprovedOds={classApprovedOds}
+        ) : filtered.length === 0 ? (
+          <EmptyStateCard
+            title={`No ${mode} records`}
+            description="No class OD records match the current filters."
           />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {filtered.map((od) => (
+              <ODApplicationCard
+                key={od.id}
+                od={od}
+                actions={
+                  mode === 'approved' && od.status === 'hod_approved' ? (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => setRevokeTarget(od)}
+                    >
+                      <XCircle className="mr-1 h-3.5 w-3.5" />
+                      Revoke Pass
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ))}
+          </ResponsiveCardGrid>
         )}
+
+        <RevokeOdDialog
+          od={revokeTarget}
+          actingRole="class_incharge"
+          onClose={() => setRevokeTarget(null)}
+          onRevoked={async () => {
+            await queryClient.invalidateQueries({ queryKey: ['ci-records'] });
+            await queryClient.invalidateQueries({ queryKey: ['ci-ods'] });
+          }}
+        />
       </div>
     </AppShell>
   );
@@ -441,7 +595,11 @@ export function ClassInchargeTimetablePage() {
 export function ClassInchargeAnalyticsPage() {
   const { user } = useAuth();
   const assignQuery = useAssignedClass(user?.id);
-  const cls = assignQuery.data?.classes as { id: string } | null;
+  const cls = assignQuery.data?.classes as {
+    id: string;
+    departments?: { name?: string };
+  } | null;
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
 
   const odsQuery = useQuery({
     queryKey: ['ci-analytics-ods', cls?.id],
@@ -449,7 +607,11 @@ export function ClassInchargeAnalyticsPage() {
     queryFn: () => fetchOdApplications(),
   });
 
-  const classOds = (odsQuery.data ?? []).filter((o) => o.class_id === cls?.id);
+  const classOds = useMemo(
+    () => (odsQuery.data ?? []).filter((o) => o.class_id === cls?.id),
+    [odsQuery.data, cls?.id],
+  );
+  const filteredOds = useMemo(() => applyOdFilters(classOds, filters), [classOds, filters]);
 
   return (
     <AppShell
@@ -460,23 +622,38 @@ export function ClassInchargeAnalyticsPage() {
       ]}
     >
       <div className="space-y-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredOds.length}
+          showDepartment={false}
+          lockedDepartmentName={cls?.departments?.name}
+          showStatus
+          showAcademicFilters
+        />
         <ResponsiveCardGrid variant="metrics">
-          <StatCard label="Total Class ODs" value={classOds.length} icon={ClipboardList} />
+          <StatCard label="Matching Class ODs" value={filteredOds.length} icon={ClipboardList} />
           <StatCard
             label="HOD Approved"
-            value={classOds.filter((o) => o.status === 'hod_approved').length}
+            value={filteredOds.filter((o) => o.status === 'hod_approved').length}
             icon={CheckSquare}
             accentTone="green"
           />
           <StatCard
             label="Rejected"
-            value={classOds.filter((o) => o.status === 'rejected').length}
+            value={filteredOds.filter((o) => o.status === 'rejected').length}
             icon={BarChart3}
             accentTone="red"
           />
+          <StatCard
+            label="Revoked"
+            value={filteredOds.filter((o) => o.status === 'revoked').length}
+            icon={ShieldAlert}
+            accentTone="gold"
+          />
         </ResponsiveCardGrid>
         <ResponsiveCardGrid variant="detail">
-          {classOds.slice(0, 12).map((od) => (
+          {filteredOds.slice(0, 24).map((od) => (
             <ODApplicationCard key={od.id} od={od} />
           ))}
         </ResponsiveCardGrid>

@@ -71,6 +71,7 @@ export interface UserProfile {
   email: string;
   phone_number: string | null;
   phone_verified: boolean;
+  avatar_url?: string | null;
   is_active: boolean;
   must_change_password: boolean;
   role: AppRole;

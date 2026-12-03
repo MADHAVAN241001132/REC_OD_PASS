@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BellRing, KeyRound, Phone, ShieldCheck, User } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { BellRing, BookOpen, Building2, KeyRound, Phone, ShieldCheck, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { ROLE_LABELS } from '@/lib/constants';
-import { supabase } from '@/integrations/supabase/client';
+import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { AvatarUploadCard } from '@/components/shared/AvatarUploadCard';
 import { InstallAppSection } from '@/components/shared/PwaInstallPrompt';
 import { PhoneInput, toNormalizedIndianPhone } from '@/components/shared/PhoneInput';
 import { extractErrorMessage } from '@/lib/utils';
@@ -23,6 +25,99 @@ export function ProfilePage() {
   const [pushStatus, setPushStatus] = useState<string>(
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   );
+
+  const isStudent = user?.role === 'student';
+
+  const studentAcademicQuery = useQuery({
+    queryKey: ['profile-student-academic', user?.id],
+    enabled: Boolean(user?.id && isStudent && isSupabaseConfigured),
+    queryFn: async () => {
+      const { data: st, error } = await supabase
+        .from('students')
+        .select('id, roll_no, year_of_study, section, department_id, class_id, departments(name), academic_years(label), semesters(label, semester_number)')
+        .eq('user_id', user!.id)
+        .maybeSingle();
+      if (error || !st) return null;
+
+      const [ciRes, menRes, authRes, subjRes] = await Promise.all([
+        st.class_id
+          ? supabase
+              .from('class_admin_assignments')
+              .select('profiles!class_admin_assignments_user_id_fkey(full_name)')
+              .eq('class_id', st.class_id)
+              .eq('is_active', true)
+              .limit(1)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+        supabase
+          .from('mentor_assignments')
+          .select('profiles!mentor_assignments_mentor_user_id_fkey(full_name)')
+          .eq('student_id', st.id)
+          .eq('is_active', true)
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('department_authority_assignments')
+          .select('authority_role, profiles!department_authority_assignments_user_id_fkey(full_name)')
+          .eq('department_id', st.department_id)
+          .eq('is_active', true),
+        supabase
+          .from('student_subject_assignments')
+          .select('subject_offering_id, subject_offerings(subjects(subject_code, subject_name), faculty_subject_assignments(faculty(full_name, staff_id)))')
+          .eq('student_id', st.id),
+      ]);
+
+      const authRows = (authRes.data ?? []) as Array<{
+        authority_role: string;
+        profiles?: { full_name?: string } | null;
+      }>;
+
+      const subjectFaculty = ((subjRes.data ?? []) as Array<Record<string, unknown>>).map((row) => {
+        const off = row.subject_offerings as {
+          subjects?: { subject_code?: string; subject_name?: string } | null;
+          faculty_subject_assignments?: Array<{ faculty?: { full_name?: string; staff_id?: string } | null }> | null;
+        } | null;
+        const fac = off?.faculty_subject_assignments?.[0]?.faculty;
+        return {
+          code: off?.subjects?.subject_code ?? '-',
+          name: off?.subjects?.subject_name ?? 'Subject',
+          facultyName: fac?.full_name ?? 'Assigned Faculty',
+          staffId: fac?.staff_id ?? '-',
+        };
+      });
+
+      return {
+        student: st as unknown as {
+          roll_no: string;
+          year_of_study: number;
+          section: string;
+          departments?: { name?: string } | null;
+          academic_years?: { label?: string } | null;
+          semesters?: { label?: string; semester_number?: number } | null;
+        },
+        authorities: {
+          ci: (ciRes.data as { profiles?: { full_name?: string } | null } | null)?.profiles?.full_name ?? 'Unassigned',
+          mentor: (menRes.data as { profiles?: { full_name?: string } | null } | null)?.profiles?.full_name ?? 'Unassigned',
+          ahod: authRows.find((r) => r.authority_role === 'ahod' || r.authority_role === 'department_head')?.profiles?.full_name ?? 'Unassigned',
+          hod: authRows.find((r) => r.authority_role === 'hod')?.profiles?.full_name ?? 'Unassigned',
+        },
+        subjectFaculty,
+      };
+    },
+  });
+
+  const staffIdentityQuery = useQuery({
+    queryKey: ['profile-staff-identity', user?.id],
+    enabled: Boolean(user?.id && !isStudent && isSupabaseConfigured),
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('faculty')
+        .select('staff_id, designation, departments(name)')
+        .eq('user_id', user!.id)
+        .maybeSingle();
+      return data as { staff_id?: string; designation?: string; departments?: { name?: string } | null } | null;
+    },
+  });
 
   if (!user) return null;
 
@@ -122,19 +217,85 @@ export function ProfilePage() {
   return (
     <AppShell title="My Profile & Security">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Identity Card */}
+        {/* Identity & Profile Photo Card */}
         <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-rec-lavender text-primary-container">
-                <User className="h-6 w-6" />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-text-primary">{user.full_name}</h2>
-                <p className="text-xs text-text-muted">{user.email}</p>
-              </div>
-            </div>
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <AvatarUploadCard
+              userId={user.id}
+              fullName={user.full_name}
+              avatarUrl={user.avatar_url}
+              onUpdated={refreshProfile}
+            />
             <Badge variant="lavender">{ROLE_LABELS[user.role]}</Badge>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <div className="rounded-lg bg-surface-container-low p-2.5">
+              <span className="text-[10px] uppercase text-text-muted block">Full Name</span>
+              <span className="font-bold text-text-primary">{user.full_name}</span>
+            </div>
+            <div className="rounded-lg bg-surface-container-low p-2.5">
+              <span className="text-[10px] uppercase text-text-muted block">Email</span>
+              <span className="font-semibold text-text-primary break-all">{user.email}</span>
+            </div>
+
+            {isStudent && studentAcademicQuery.data?.student ? (
+              <>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Register Number</span>
+                  <span className="font-mono font-bold text-primary-container">
+                    {studentAcademicQuery.data.student.roll_no}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Department</span>
+                  <span className="font-semibold text-text-primary">
+                    {studentAcademicQuery.data.student.departments?.name ?? '-'}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Academic Year &amp; Year</span>
+                  <span className="font-semibold text-text-primary">
+                    {studentAcademicQuery.data.student.academic_years?.label ?? '-'} • Year{' '}
+                    {studentAcademicQuery.data.student.year_of_study}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Semester &amp; Section</span>
+                  <span className="font-semibold text-text-primary">
+                    {studentAcademicQuery.data.student.semesters?.label ?? '-'} • Sec{' '}
+                    {studentAcademicQuery.data.student.section}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                {staffIdentityQuery.data?.staff_id && (
+                  <div className="rounded-lg bg-surface-container-low p-2.5">
+                    <span className="text-[10px] uppercase text-text-muted block">Faculty / Staff ID</span>
+                    <span className="font-mono font-bold text-primary-container">
+                      {staffIdentityQuery.data.staff_id}
+                    </span>
+                  </div>
+                )}
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Department</span>
+                  <span className="font-semibold text-text-primary">
+                    {staffIdentityQuery.data?.departments?.name ?? 'Institutional Administration'}
+                  </span>
+                </div>
+                <div className="sm:col-span-2 rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block mb-1">Assigned Roles</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {user.roles.map((r) => (
+                      <Badge key={r.role} variant={r.role === user.role ? 'gold' : 'lavender'}>
+                        {ROLE_LABELS[r.role]}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex items-center justify-between rounded-lg bg-surface-container-low p-3 text-xs">
@@ -150,6 +311,62 @@ export function ProfilePage() {
             </Link>
           </div>
         </div>
+
+        {/* Student-Only: My Academic Authorities & My Subject Faculty */}
+        {isStudent && studentAcademicQuery.data && (
+          <>
+            <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-primary-container" />
+                <h3 className="text-sm font-bold text-text-primary">My Academic Authorities</h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Class Incharge</span>
+                  <span className="font-bold text-text-primary">{studentAcademicQuery.data.authorities.ci}</span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Mentor</span>
+                  <span className="font-bold text-text-primary">{studentAcademicQuery.data.authorities.mentor}</span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">AHOD</span>
+                  <span className="font-bold text-text-primary">{studentAcademicQuery.data.authorities.ahod}</span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">HOD</span>
+                  <span className="font-bold text-text-primary">{studentAcademicQuery.data.authorities.hod}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3 lg:col-span-2">
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-primary-container" />
+                <h3 className="text-sm font-bold text-text-primary">My Subject Faculty</h3>
+              </div>
+              {studentAcademicQuery.data.subjectFaculty.length === 0 ? (
+                <p className="text-xs text-text-muted">No subject mappings found for the current semester.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                  {studentAcademicQuery.data.subjectFaculty.map((sf, idx) => (
+                    <div key={`${sf.code}-${idx}`} className="rounded-lg border border-border-subtle bg-surface-container-low p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-primary-container">{sf.code}</span>
+                        <span className="text-[10px] font-mono text-text-muted">{sf.staffId}</span>
+                      </div>
+                      <p className="font-bold text-text-primary mt-0.5">{sf.name}</p>
+                      <p className="text-text-muted mt-0.5 flex items-center gap-1">
+                        <Building2 className="h-3 w-3" />
+                        {sf.facultyName}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
 
         {/* Phone OTP Verification Card */}
         <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3">

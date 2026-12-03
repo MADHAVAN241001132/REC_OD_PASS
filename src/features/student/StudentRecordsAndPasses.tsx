@@ -25,6 +25,7 @@ import {
 import {
   AdvancedFilters,
   EMPTY_FILTERS,
+  applyOdFilters,
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
 import { MAX_REAPPLY_ATTEMPTS } from '@/lib/constants';
@@ -85,15 +86,7 @@ export function StudentRecordsPage() {
     queryFn: () => fetchOdApplications({ studentId: studentQuery.data!.id }),
   });
 
-  const filtered = (odQuery.data ?? []).filter((r) => {
-    if (filters.odType && r.od_type !== filters.odType) return false;
-    if (filters.statuses.length > 0 && !filters.statuses.includes(r.status)) return false;
-    if (filters.fromDate && r.end_date < filters.fromDate) return false;
-    if (filters.toDate && r.start_date > filters.toDate) return false;
-    const q = filters.search.trim().toLowerCase();
-    if (q && !`${r.event_or_activity_name} ${r.reason}`.toLowerCase().includes(q)) return false;
-    return true;
-  });
+  const filtered = applyOdFilters(odQuery.data ?? [], filters);
 
   const handleReapply = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,6 +120,7 @@ export function StudentRecordsPage() {
           onChange={setFilters}
           matchingCount={filtered.length}
           showDepartment={false}
+          showAcademicFilters={false}
         />
 
         {odQuery.isLoading ? (
@@ -222,7 +216,16 @@ export function StudentRecordsPage() {
 export function StudentPassesPage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
-  const filter = searchParams.get('filter') || 'all';
+  const initialFilter = searchParams.get('filter') || 'all';
+  const [validityFilter, setValidityFilter] = useState(initialFilter);
+  const [search, setSearch] = useState('');
+  const [odTypeFilter, setOdTypeFilter] = useState('');
+  const [odCategoryFilter, setOdCategoryFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [sortBy, setSortBy] = useState<
+    'priority' | 'upcoming_first' | 'newest_issued' | 'oldest_issued' | 'event_az' | 'od_date' | 'status'
+  >('priority');
   const [fullScreenPass, setFullScreenPass] = useState<OdPass | null>(null);
 
   const studentQuery = useQuery({
@@ -249,44 +252,172 @@ export function StudentPassesPage() {
     .map((r) => r.pass)
     .filter((p): p is OdPass => Boolean(p));
 
-  const visiblePasses = allPasses.filter((p) => {
-    if (filter === 'all') return true;
-    const v = computePassValidity({
+  const getValidity = (p: OdPass) =>
+    computePassValidity({
       startDate: p.start_date,
       endDate: p.end_date,
       startTime: p.start_time,
       endTime: p.end_time,
       isRevoked: p.is_revoked,
     });
-    if (filter === 'active') return v === 'active_today_in_window' || v === 'active_today_outside_window';
-    if (filter === 'upcoming') return v === 'upcoming';
-    return true;
-  });
+
+  const priorityRank = (v: ReturnType<typeof getValidity>): number => {
+    if (v === 'active_today_in_window' || v === 'active_today_outside_window') return 0;
+    if (v === 'upcoming') return 1;
+    if (v === 'expired') return 2;
+    return 3; // revoked
+  };
+
+  const visiblePasses = allPasses
+    .filter((p) => {
+      const v = getValidity(p);
+      if (validityFilter === 'active' && v !== 'active_today_in_window' && v !== 'active_today_outside_window') return false;
+      if (validityFilter === 'upcoming' && v !== 'upcoming') return false;
+      if (validityFilter === 'expired' && v !== 'expired') return false;
+      if (validityFilter === 'revoked' && v !== 'revoked') return false;
+      if (odTypeFilter && p.od_type !== odTypeFilter) return false;
+      if (odCategoryFilter && p.application_category !== odCategoryFilter) return false;
+      if (fromDate && p.end_date < fromDate) return false;
+      if (toDate && p.start_date > toDate) return false;
+      const q = search.trim().toLowerCase();
+      if (q && !`${p.pass_id} ${p.event_or_activity_name} ${p.reason}`.toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'upcoming_first') {
+        const va = getValidity(a) === 'upcoming' ? 0 : 1;
+        const vb = getValidity(b) === 'upcoming' ? 0 : 1;
+        if (va !== vb) return va - vb;
+        return a.start_date.localeCompare(b.start_date);
+      }
+      if (sortBy === 'newest_issued') return b.approved_at.localeCompare(a.approved_at);
+      if (sortBy === 'oldest_issued') return a.approved_at.localeCompare(b.approved_at);
+      if (sortBy === 'event_az') return a.event_or_activity_name.localeCompare(b.event_or_activity_name);
+      if (sortBy === 'od_date') return b.start_date.localeCompare(a.start_date);
+      if (sortBy === 'status') return priorityRank(getValidity(a)) - priorityRank(getValidity(b));
+
+      // Default Priority: Active -> Upcoming (nearest first) -> Expired (most recent first) -> Revoked (most recent first)
+      const va = getValidity(a);
+      const vb = getValidity(b);
+      const ra = priorityRank(va);
+      const rb = priorityRank(vb);
+      if (ra !== rb) return ra - rb;
+      if (ra === 1) return a.start_date.localeCompare(b.start_date);
+      return b.end_date.localeCompare(a.end_date);
+    });
 
   return (
     <AppShell
       title="My Digital OD Passes"
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My Passes' }]}
     >
-      {odQuery.isLoading ? (
-        <CardSkeleton count={3} />
-      ) : visiblePasses.length === 0 ? (
-        <EmptyStateCard
-          title="No digital OD passes found"
-          description="Digital QR passes are issued automatically upon final HOD approval."
-        />
-      ) : (
-        <ResponsiveCardGrid variant="detail">
-          {visiblePasses.map((pass) => (
-            <DigitalPassCard
-              key={pass.id}
-              pass={pass}
-              onDownloadPdf={() => void generateDigitalPassPdf(pass)}
-              onOpenFullScreen={() => setFullScreenPass(pass)}
+      <div className="space-y-4">
+        <div className="rounded-xl border border-border-subtle bg-surface-white p-3.5 shadow-rec-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+          <input
+            type="search"
+            placeholder="Search Pass ID or Event..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="lg:col-span-2 h-10 rounded-lg border border-border-subtle bg-surface-container-low px-3 text-sm"
+          />
+          <select
+            value={validityFilter}
+            onChange={(e) => setValidityFilter(e.target.value)}
+            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs font-semibold"
+          >
+            <option value="all">All Pass Statuses</option>
+            <option value="active">Active Today</option>
+            <option value="upcoming">Upcoming</option>
+            <option value="expired">Expired</option>
+            <option value="revoked">Revoked</option>
+          </select>
+          <select
+            value={odTypeFilter}
+            onChange={(e) => setOdTypeFilter(e.target.value)}
+            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs"
+          >
+            <option value="">All OD Types</option>
+            <option value="individual">Individual OD</option>
+            <option value="event">Event OD</option>
+          </select>
+          <select
+            value={odCategoryFilter}
+            onChange={(e) => setOdCategoryFilter(e.target.value)}
+            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs"
+          >
+            <option value="">All Modes</option>
+            <option value="advance">Advance</option>
+            <option value="retrospective">Retrospective</option>
+          </select>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs font-semibold"
+          >
+            <option value="priority">Sort: Smart Priority</option>
+            <option value="upcoming_first">Upcoming First</option>
+            <option value="newest_issued">Newest Issued First</option>
+            <option value="oldest_issued">Oldest Issued First</option>
+            <option value="event_az">Event Name (A–Z)</option>
+            <option value="od_date">OD Date (Latest)</option>
+            <option value="status">Pass Status</option>
+          </select>
+          <div className="lg:col-span-6 flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              aria-label="From date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-9 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs"
             />
-          ))}
-        </ResponsiveCardGrid>
-      )}
+            <input
+              type="date"
+              aria-label="To date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="h-9 rounded-lg border border-border-subtle bg-surface-container-low px-2.5 text-xs"
+            />
+            {(search || validityFilter !== 'all' || odTypeFilter || odCategoryFilter || fromDate || toDate) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearch('');
+                  setValidityFilter('all');
+                  setOdTypeFilter('');
+                  setOdCategoryFilter('');
+                  setFromDate('');
+                  setToDate('');
+                }}
+              >
+                Clear Filters
+              </Button>
+            )}
+            <span className="ml-auto text-xs font-bold text-primary">{visiblePasses.length} passes</span>
+          </div>
+        </div>
+
+        {odQuery.isLoading ? (
+          <CardSkeleton count={3} />
+        ) : visiblePasses.length === 0 ? (
+          <EmptyStateCard
+            title="No digital OD passes found"
+            description="Digital QR passes are issued automatically upon final HOD approval."
+          />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {visiblePasses.map((pass) => (
+              <DigitalPassCard
+                key={pass.id}
+                pass={pass}
+                onDownloadPdf={() => void generateDigitalPassPdf(pass)}
+                onOpenFullScreen={() => setFullScreenPass(pass)}
+              />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+      </div>
 
       {/* Full-Screen Mobile QR View */}
       <Dialog open={Boolean(fullScreenPass)} onOpenChange={(o) => !o && setFullScreenPass(null)}>

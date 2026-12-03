@@ -1,10 +1,21 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Bell, CheckCircle2, CheckSquare, GraduationCap, ShieldCheck, User, XCircle } from 'lucide-react';
+import {
+  Bell,
+  CheckCircle2,
+  CheckSquare,
+  GraduationCap,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  User,
+  XCircle,
+} from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -27,24 +38,36 @@ import {
   fetchOdApplications,
   fetchStudentsList,
 } from '@/services/passproofService';
+import {
+  AdvancedFilters,
+  applyOdFilters,
+  EMPTY_FILTERS,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage } from '@/lib/utils';
 import type { OdApplication } from '@/types/domain';
 
 export function AhodDashboard() {
+  const { user } = useAuth();
+  const ahodDeptId = user?.roles.find((r) => r.role === 'ahod')?.department_id ?? null;
   const odsQuery = useQuery({
-    queryKey: ['ahod-ods'],
+    queryKey: ['ahod-ods', ahodDeptId],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications(),
   });
 
-  const all = odsQuery.data ?? [];
+  const all = (odsQuery.data ?? []).filter(
+    (o) => !ahodDeptId || o.department_id === ahodDeptId,
+  );
   const pending = all.filter((o) => o.status === 'pending_ahod' || o.status === 'pending_department');
   const approved = all.filter((o) => o.ahod_approved_at || o.status === 'pending_hod' || o.status === 'hod_approved');
   const rejected = all.filter((o) => o.status === 'rejected' && (o.rejected_role === 'ahod' || !o.rejected_role));
+  const revoked = all.filter((o) => o.status === 'revoked');
 
   return (
     <AppShell title="AHOD Dashboard">
@@ -83,6 +106,14 @@ export function AhodDashboard() {
             count={rejected.length}
             countLabel="rejected"
           />
+          <FeatureCard
+            title="Revoked Passes"
+            description="Passes revoked by AHOD, HOD, or other authorities."
+            icon={ShieldAlert}
+            to="/ahod/revoked"
+            count={revoked.length}
+            countLabel="revoked"
+          />
           <FeatureCard title="Student Records" description="View department student directory." icon={GraduationCap} to="/ahod/students" />
           <FeatureCard title="Notifications" description="View alerts and updates." icon={Bell} to="/notifications" />
           <FeatureCard title="Profile" description="Manage your staff account." icon={User} to="/profile" />
@@ -92,27 +123,49 @@ export function AhodDashboard() {
   );
 }
 
-export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejected' }) {
+export function AhodListPage({
+  mode,
+}: {
+  mode: 'pending' | 'approved' | 'rejected' | 'revoked';
+}) {
   const { user } = useAuth();
+  const ahodRole = user?.roles.find((r) => r.role === 'ahod');
+  const ahodDeptId = ahodRole?.department_id ?? null;
+  const ahodDeptName = ahodRole?.department_name ?? undefined;
   const queryClient = useQueryClient();
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'advance' | 'retrospective'>('all');
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const prb = useProofReviewAndBulk(user?.id, 'ahod');
 
   const odsQuery = useQuery({
-    queryKey: ['ahod-list', mode],
+    queryKey: ['ahod-list', mode, ahodDeptId],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications(),
   });
 
-  const filtered = (odsQuery.data ?? []).filter((o) => {
-    if (categoryFilter !== 'all' && o.application_category !== categoryFilter) return false;
-    if (mode === 'pending') return o.status === 'pending_ahod' || o.status === 'pending_department';
-    if (mode === 'approved') return Boolean(o.ahod_approved_at) || o.status === 'pending_hod' || o.status === 'hod_approved';
-    return o.status === 'rejected';
-  });
+  const scopedList = useMemo(() => {
+    return (odsQuery.data ?? []).filter((o) => {
+      if (ahodDeptId && o.department_id !== ahodDeptId) return false;
+      if (categoryFilter !== 'all' && o.application_category !== categoryFilter) return false;
+      if (mode === 'pending') return o.status === 'pending_ahod' || o.status === 'pending_department';
+      if (mode === 'approved') return Boolean(o.ahod_approved_at) || o.status === 'pending_hod' || o.status === 'hod_approved';
+      if (mode === 'rejected') return o.status === 'rejected';
+      return o.status === 'revoked';
+    });
+  }, [odsQuery.data, ahodDeptId, categoryFilter, mode]);
+
+  const reviewedMap = useMemo(
+    () => Object.fromEntries(scopedList.map((o) => [o.id, prb.isProofViewed(o)])),
+    [scopedList, prb],
+  );
+  const filtered = useMemo(
+    () => applyOdFilters(scopedList, filters, mode === 'pending' ? reviewedMap : undefined),
+    [scopedList, filters, mode, reviewedMap],
+  );
 
   const handleViewProof = (od: OdApplication) => {
     void prb.openProofViewer(od);
@@ -167,6 +220,7 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
     pending: 'Pending AHOD Review',
     approved: 'AHOD Approved Records',
     rejected: 'Rejected OD Records',
+    revoked: 'Revoked OD Passes',
   };
 
   return (
@@ -188,6 +242,16 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
           ))}
         </div>
 
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filtered.length}
+          showDepartment={false}
+          lockedDepartmentName={ahodDeptName}
+          showProofStatus={mode === 'pending'}
+          showAcademicFilters
+        />
+
         {odsQuery.isLoading ? (
           <CardSkeleton count={4} />
         ) : filtered.length === 0 ? (
@@ -201,7 +265,10 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
               eligibleFilteredCount={filtered.filter((o) => prb.isProofViewed(o)).length}
               allPageSelected={filtered.length > 0 && filtered.every((o) => prb.selectedIds[o.id])}
               onSelectAllPage={(c) => prb.selectAllPage(filtered, c)}
+              onSelectAllFiltered={() => prb.selectAllFiltered(filtered)}
               onClearSelection={prb.clearSelection}
+              candidates={filtered}
+              isProofViewed={prb.isProofViewed}
               busy={prb.bulkBusy}
               onApproveSelected={async () => {
                 const res = await prb.runBulkApprove(selectedList);
@@ -211,6 +278,12 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
               }}
               onApproveAllFiltered={async () => {
                 const res = await prb.runBulkApprove(filtered);
+                await queryClient.invalidateQueries({ queryKey: ['ahod-list'] });
+                await queryClient.invalidateQueries({ queryKey: ['ahod-ods'] });
+                return res;
+              }}
+              onIntelligentApprove={async (ids, opts) => {
+                const res = await prb.runIntelligentBulkApprove(ids, opts);
                 await queryClient.invalidateQueries({ queryKey: ['ahod-list'] });
                 await queryClient.invalidateQueries({ queryKey: ['ahod-ods'] });
                 return res;
@@ -237,10 +310,31 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
         ) : (
           <ResponsiveCardGrid variant="detail">
             {filtered.map((od) => (
-              <ODApplicationCard key={od.id} od={od} />
+              <ODApplicationCard
+                key={od.id}
+                od={od}
+                actions={
+                  mode === 'approved' && od.status === 'hod_approved' ? (
+                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                      <XCircle className="mr-1 h-3.5 w-3.5" />
+                      Revoke Pass
+                    </Button>
+                  ) : undefined
+                }
+              />
             ))}
           </ResponsiveCardGrid>
         )}
+
+        <RevokeOdDialog
+          od={revokeTarget}
+          actingRole="ahod"
+          onClose={() => setRevokeTarget(null)}
+          onRevoked={async () => {
+            await queryClient.invalidateQueries({ queryKey: ['ahod-list'] });
+            await queryClient.invalidateQueries({ queryKey: ['ahod-ods'] });
+          }}
+        />
 
         <ProofDocumentViewer
           open={prb.viewerState.open}
@@ -286,26 +380,61 @@ export function AhodListPage({ mode }: { mode: 'pending' | 'approved' | 'rejecte
 }
 
 export function AhodStudentsPage() {
+  const { user } = useAuth();
+  const ahodRole = user?.roles.find((r) => r.role === 'ahod');
+  const ahodDeptId = ahodRole?.department_id ?? undefined;
+  const ahodDeptName = ahodRole?.department_name ?? undefined;
+  const [search, setSearch] = useState('');
   const studentsQuery = useQuery({
-    queryKey: ['ahod-students'],
+    queryKey: ['ahod-students', ahodDeptId],
     enabled: isSupabaseConfigured,
-    queryFn: () => fetchStudentsList(),
+    queryFn: () => fetchStudentsList(ahodDeptId),
   });
+
+  const filteredStudents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = studentsQuery.data ?? [];
+    if (!q) return list;
+    return list.filter(
+      (st) =>
+        st.full_name.toLowerCase().includes(q) ||
+        st.roll_no.toLowerCase().includes(q) ||
+        (st.class_name ?? '').toLowerCase().includes(q),
+    );
+  }, [studentsQuery.data, search]);
 
   return (
     <AppShell
       title="Department Student Records"
       breadcrumbs={[{ label: 'AHOD', to: '/ahod/dashboard' }, { label: 'Students' }]}
     >
-      {studentsQuery.isLoading ? (
-        <CardSkeleton count={6} />
-      ) : (
-        <ResponsiveCardGrid variant="detail">
-          {(studentsQuery.data ?? []).slice(0, 60).map((st) => (
-            <StudentCard key={st.id} student={st} />
-          ))}
-        </ResponsiveCardGrid>
-      )}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-white p-3 shadow-rec-card">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search student by name, roll no, or class..."
+              className="pl-9"
+            />
+          </div>
+          {ahodDeptName && (
+            <span className="rounded-full bg-[#F3E8FA] px-3 py-1 text-xs font-bold text-[#681B91]">
+              {ahodDeptName}
+            </span>
+          )}
+        </div>
+        {studentsQuery.isLoading ? (
+          <CardSkeleton count={6} />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {filteredStudents.slice(0, 90).map((st) => (
+              <StudentCard key={st.id} student={st} />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+      </div>
     </AppShell>
   );
 }

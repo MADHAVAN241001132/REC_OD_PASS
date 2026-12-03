@@ -1,10 +1,17 @@
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Calendar, CheckCircle2, Clock, MapPin, Sparkles, Users } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, Image as ImageIcon, Lock, MapPin, Sparkles, Users } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   CardSkeleton,
   EmptyStateCard,
@@ -17,6 +24,7 @@ import { extractErrorMessage, formatDateReadable, formatTime12h } from '@/lib/ut
 export function StudentEventsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [posterModal, setPosterModal] = useState<{ title: string; url: string } | null>(null);
 
   const studentQuery = useQuery({
     queryKey: ['student-me', user?.id],
@@ -38,13 +46,25 @@ export function StudentEventsPage() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('events')
-        .select('*, event_participants(id, student_id, registration_status, status)')
+        .select('*, event_participants(id, student_id, registration_status, registration_source, status)')
         .neq('status', 'draft')
         .order('start_date', { ascending: true });
       if (error) throw error;
       return data ?? [];
     },
   });
+
+  const handleOpenPoster = async (eventName: string, posterPath: string) => {
+    try {
+      const { data, error } = await supabase.storage
+        .from('event-posters')
+        .createSignedUrl(posterPath, 300);
+      if (error || !data?.signedUrl) throw error ?? new Error('Unable to load poster');
+      setPosterModal({ title: eventName, url: data.signedUrl });
+    } catch (err) {
+      toast.error(extractErrorMessage(err, 'Unable to load event poster.'));
+    }
+  };
 
   const handleRegister = async (eventId: string) => {
     try {
@@ -102,11 +122,13 @@ export function StudentEventsPage() {
                 ev.event_participants as Array<{
                   student_id: string;
                   registration_status: string;
+                  registration_source?: string | null;
                   status: string;
                 }> | null
               ) ?? [];
               const activeRegs = participants.filter((p) => p.registration_status === 'registered');
               const myReg = activeRegs.find((p) => p.student_id === myStudentId);
+              const addedByEventHead = myReg?.registration_source === 'event_head_added';
               const isOpen = ev.status === 'published' || ev.status === 'registration_open';
               const capReached =
                 typeof ev.max_capacity === 'number' && activeRegs.length >= ev.max_capacity;
@@ -119,9 +141,12 @@ export function StudentEventsPage() {
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <Badge variant="lavender">
-                          {ev.category || ev.event_type || 'Event'}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="lavender">
+                            {ev.category || ev.event_type || 'Event'}
+                          </Badge>
+                          {ev.club_name && <Badge variant="gold">{ev.club_name}</Badge>}
+                        </div>
                         <h3 className="mt-1.5 text-base font-extrabold text-primary">
                           {ev.event_name}
                         </h3>
@@ -171,27 +196,44 @@ export function StudentEventsPage() {
                     )}
                   </div>
 
-                  <div className="pt-2 border-t border-surface-container flex items-center justify-between gap-2">
+                  <div className="pt-2 border-t border-surface-container flex flex-wrap items-center justify-between gap-2">
+                    {ev.poster_path && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void handleOpenPoster(ev.event_name, ev.poster_path)}
+                      >
+                        <ImageIcon className="mr-1 h-3.5 w-3.5" />
+                        View Poster
+                      </Button>
+                    )}
                     {myReg ? (
                       <>
                         <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1E7E34]">
                           <CheckCircle2 className="h-4 w-4" />
                           Registered ({myReg.status})
                         </span>
-                        {isOpen && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void handleWithdraw(ev.id)}
-                          >
-                            Withdraw
-                          </Button>
+                        {addedByEventHead ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF8E1] px-2.5 py-1 text-[11px] font-semibold text-[#795900]">
+                            <Lock className="h-3 w-3" />
+                            Added by Event Head — withdrawal restricted
+                          </span>
+                        ) : (
+                          isOpen && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void handleWithdraw(ev.id)}
+                            >
+                              Withdraw
+                            </Button>
+                          )
                         )}
                       </>
                     ) : (
                       <Button
                         size="sm"
-                        className="w-full"
+                        className="flex-1"
                         disabled={!isOpen || capReached}
                         onClick={() => void handleRegister(ev.id)}
                       >
@@ -209,6 +251,21 @@ export function StudentEventsPage() {
             })}
           </ResponsiveCardGrid>
         )}
+
+        <Dialog open={Boolean(posterModal)} onOpenChange={(o) => !o && setPosterModal(null)}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>{posterModal?.title} — Event Poster</DialogTitle>
+            </DialogHeader>
+            {posterModal && (
+              <img
+                src={posterModal.url}
+                alt={posterModal.title}
+                className="w-full max-h-[70vh] rounded-lg object-contain bg-surface-container-low"
+              />
+            )}
+          </DialogContent>
+        </Dialog>
       </div>
     </AppShell>
   );

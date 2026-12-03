@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -41,6 +41,12 @@ import {
   fetchActiveHodSignature,
   fetchOdApplications,
 } from '@/services/passproofService';
+import {
+  AdvancedFilters,
+  applyOdFilters,
+  EMPTY_FILTERS,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -51,13 +57,17 @@ import { extractErrorMessage } from '@/lib/utils';
 import type { OdApplication, OdPass } from '@/types/domain';
 
 export function HodDashboard() {
+  const { user } = useAuth();
+  const hodDeptId = user?.roles.find((r) => r.role === 'hod')?.department_id ?? null;
   const odQuery = useQuery({
-    queryKey: ['hod-all-ods'],
+    queryKey: ['hod-all-ods', hodDeptId],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications(),
   });
 
-  const records = odQuery.data ?? [];
+  const records = (odQuery.data ?? []).filter(
+    (r) => !hodDeptId || r.department_id === hodDeptId,
+  );
   const pendingFinal = records.filter(
     (r) => r.status === 'pending_hod' || r.status === 'department_approved',
   );
@@ -236,18 +246,38 @@ export function HodDashboard() {
 
 export function HodPendingApprovalsPage() {
   const { user } = useAuth();
+  const hodRole = user?.roles.find((r) => r.role === 'hod');
+  const hodDeptId = hodRole?.department_id ?? null;
+  const hodDeptName = hodRole?.department_name ?? undefined;
   const queryClient = useQueryClient();
 
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const prb = useProofReviewAndBulk(user?.id, 'hod');
 
   const pendingQuery = useQuery({
-    queryKey: ['hod-pending'],
+    queryKey: ['hod-pending', hodDeptId],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications({ statuses: ['pending_hod', 'department_approved'] }),
   });
+
+  const scopedPending = useMemo(
+    () =>
+      (pendingQuery.data ?? []).filter(
+        (o) => !hodDeptId || o.department_id === hodDeptId,
+      ),
+    [pendingQuery.data, hodDeptId],
+  );
+  const reviewedMap = useMemo(
+    () => Object.fromEntries(scopedPending.map((o) => [o.id, prb.isProofViewed(o)])),
+    [scopedPending, prb],
+  );
+  const filteredPending = useMemo(
+    () => applyOdFilters(scopedPending, filters, reviewedMap),
+    [scopedPending, filters, reviewedMap],
+  );
 
   const pendingEventsQuery = useQuery({
     queryKey: ['hod-pending-events'],
@@ -428,11 +458,23 @@ export function HodPendingApprovalsPage() {
         </section>
       )}
 
+      <div className="mb-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredPending.length}
+          showDepartment={false}
+          lockedDepartmentName={hodDeptName}
+          showProofStatus
+          showAcademicFilters
+        />
+      </div>
+
       {pendingQuery.isLoading ? (
         <CardSkeleton count={4} />
       ) : pendingQuery.isError ? (
         <ErrorStateCard message={extractErrorMessage(pendingQuery.error)} onRetry={() => pendingQuery.refetch()} />
-      ) : (pendingQuery.data ?? []).length === 0 ? (
+      ) : filteredPending.length === 0 ? (
         <EmptyStateCard
           title="No pending final approvals"
           description="AHOD-recommended requests awaiting HOD digital signature will appear here."
@@ -440,39 +482,47 @@ export function HodPendingApprovalsPage() {
       ) : (
         <div className="space-y-4">
           <BulkApprovalBar
-            selectedCount={(pendingQuery.data ?? []).filter((o) => prb.selectedIds[o.id]).length}
-            filteredCount={(pendingQuery.data ?? []).length}
+            selectedCount={filteredPending.filter((o) => prb.selectedIds[o.id]).length}
+            filteredCount={filteredPending.length}
             eligibleSelectedCount={
-              (pendingQuery.data ?? []).filter((o) => prb.selectedIds[o.id] && prb.isProofViewed(o)).length
+              filteredPending.filter((o) => prb.selectedIds[o.id] && prb.isProofViewed(o)).length
             }
             eligibleFilteredCount={
-              (pendingQuery.data ?? []).filter((o) => prb.isProofViewed(o)).length
+              filteredPending.filter((o) => prb.isProofViewed(o)).length
             }
             allPageSelected={
-              (pendingQuery.data ?? []).length > 0 &&
-              (pendingQuery.data ?? []).every((o) => prb.selectedIds[o.id])
+              filteredPending.length > 0 &&
+              filteredPending.every((o) => prb.selectedIds[o.id])
             }
-            onSelectAllPage={(c) => prb.selectAllPage(pendingQuery.data ?? [], c)}
+            onSelectAllPage={(c) => prb.selectAllPage(filteredPending, c)}
+            onSelectAllFiltered={() => prb.selectAllFiltered(filteredPending)}
             onClearSelection={prb.clearSelection}
+            candidates={filteredPending}
+            isProofViewed={prb.isProofViewed}
             busy={prb.bulkBusy || !activeSigQuery.data}
             actionLabel="Sign & Approve"
             onApproveSelected={async () => {
-              const list = (pendingQuery.data ?? []).filter((o) => prb.selectedIds[o.id]);
+              const list = filteredPending.filter((o) => prb.selectedIds[o.id]);
               const res = await prb.runBulkApprove(list, 'Bulk digitally signed by HOD');
               await queryClient.invalidateQueries({ queryKey: ['hod-pending'] });
               await queryClient.invalidateQueries({ queryKey: ['hod-all-ods'] });
               return res;
             }}
             onApproveAllFiltered={async () => {
-              const list = pendingQuery.data ?? [];
-              const res = await prb.runBulkApprove(list, 'Bulk digitally signed by HOD');
+              const res = await prb.runBulkApprove(filteredPending, 'Bulk digitally signed by HOD');
+              await queryClient.invalidateQueries({ queryKey: ['hod-pending'] });
+              await queryClient.invalidateQueries({ queryKey: ['hod-all-ods'] });
+              return res;
+            }}
+            onIntelligentApprove={async (ids, opts) => {
+              const res = await prb.runIntelligentBulkApprove(ids, opts);
               await queryClient.invalidateQueries({ queryKey: ['hod-pending'] });
               await queryClient.invalidateQueries({ queryKey: ['hod-all-ods'] });
               return res;
             }}
           />
           <ResponsiveCardGrid variant="detail">
-            {(pendingQuery.data ?? []).map((od) => (
+            {filteredPending.map((od) => (
               <ApprovalRequestCard
                 key={od.id}
                 od={od}
@@ -535,13 +585,18 @@ export function HodApprovedAndRevokedPage({
 }: {
   mode: 'approved' | 'rejected' | 'revoked';
 }) {
+  const { user } = useAuth();
+  const hodRole = user?.roles.find((r) => r.role === 'hod');
+  const hodDeptId = hodRole?.department_id ?? null;
+  const hodDeptName = hodRole?.department_name ?? undefined;
   const queryClient = useQueryClient();
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [revokePassTarget, setRevokePassTarget] = useState<OdPass | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revoking, setRevoking] = useState(false);
 
   const odQuery = useQuery({
-    queryKey: ['hod-records', mode],
+    queryKey: ['hod-records', mode, hodDeptId],
     enabled: isSupabaseConfigured,
     queryFn: () =>
       fetchOdApplications({
@@ -553,6 +608,13 @@ export function HodApprovedAndRevokedPage({
               : ['revoked'],
       }),
   });
+
+  const filteredRecords = useMemo(() => {
+    const scoped = (odQuery.data ?? []).filter(
+      (o) => !hodDeptId || o.department_id === hodDeptId,
+    );
+    return applyOdFilters(scoped, filters);
+  }, [odQuery.data, hodDeptId, filters]);
 
   const handleRevoke = async () => {
     if (!revokePassTarget) return;
@@ -586,13 +648,23 @@ export function HodApprovedAndRevokedPage({
       }
       breadcrumbs={[{ label: 'HOD', to: '/hod/dashboard' }, { label: mode.toUpperCase() }]}
     >
+      <div className="mb-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredRecords.length}
+          showDepartment={false}
+          lockedDepartmentName={hodDeptName}
+          showAcademicFilters
+        />
+      </div>
       {odQuery.isLoading ? (
         <CardSkeleton count={4} />
-      ) : (odQuery.data ?? []).length === 0 ? (
+      ) : filteredRecords.length === 0 ? (
         <EmptyStateCard title="No records found" description="Records will appear here once processed." />
       ) : mode === 'approved' ? (
         <ResponsiveCardGrid variant="detail">
-          {(odQuery.data ?? []).map((od) =>
+          {filteredRecords.map((od) =>
             od.pass ? (
               <DigitalPassCard
                 key={od.id}
@@ -607,7 +679,7 @@ export function HodApprovedAndRevokedPage({
         </ResponsiveCardGrid>
       ) : (
         <ResponsiveCardGrid variant="detail">
-          {(odQuery.data ?? []).map((od) => (
+          {filteredRecords.map((od) => (
             <ODApplicationCard key={od.id} od={od} />
           ))}
         </ResponsiveCardGrid>

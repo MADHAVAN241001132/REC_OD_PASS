@@ -73,6 +73,14 @@ interface CommitSummary {
   failedCount: number;
   errors: Array<{ row: number; message: string }>;
   results: Array<{ row: number; status: string; identifier?: string; email?: string; error?: string }>;
+  datasetLabel?: string;
+  committedFileName?: string;
+  breakdowns?: {
+    departments: Record<string, number>;
+    years: Record<string, number>;
+    semesters: Record<string, number>;
+    sections: Record<string, number>;
+  };
 }
 
 const PAGE_SIZE = 20;
@@ -94,6 +102,8 @@ export function BulkImportPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [commitResult, setCommitResult] = useState<CommitSummary | null>(null);
+  const [completionOpen, setCompletionOpen] = useState(false);
+  const [lastFailedRows, setLastFailedRows] = useState<PreviewRow[]>([]);
 
   const historyQuery = useQuery({
     queryKey: ['academic-upload-history'],
@@ -377,7 +387,40 @@ export function BulkImportPage() {
       const res = data as CommitSummary & { error?: string };
       if (res.error) throw new Error(res.error);
 
-      setCommitResult(res);
+      const breakdowns = {
+        departments: {} as Record<string, number>,
+        years: {} as Record<string, number>,
+        semesters: {} as Record<string, number>,
+        sections: {} as Record<string, number>,
+      };
+      for (const r of rowsToCommit) {
+        const dept = String(r.department || r.department_code || '').trim();
+        const yr = String(r.year_of_study || r.year || '').trim();
+        const sem = String(r.semester || r.semester_number || '').trim();
+        const sec = String(r.section || '').trim();
+        if (dept) breakdowns.departments[dept] = (breakdowns.departments[dept] ?? 0) + 1;
+        if (yr) breakdowns.years[`Year ${yr}`] = (breakdowns.years[`Year ${yr}`] ?? 0) + 1;
+        if (sem) breakdowns.semesters[`Sem ${sem}`] = (breakdowns.semesters[`Sem ${sem}`] ?? 0) + 1;
+        if (sec) breakdowns.sections[`Sec ${sec}`] = (breakdowns.sections[`Sec ${sec}`] ?? 0) + 1;
+      }
+
+      const failedRowNums = new Set((res.errors ?? []).map((e) => e.row));
+      setLastFailedRows(rowsToCommit.filter((r) => failedRowNums.has(r._row_number)));
+
+      const datasetLabel = DATASETS.find((d) => d.value === dataset)?.label ?? dataset;
+      setCommitResult({
+        ...res,
+        datasetLabel,
+        committedFileName: fileName,
+        breakdowns,
+      });
+      setPreviewRows([]);
+      setFileName('');
+      setSelectedRows({});
+      setColumns([]);
+      setPage(1);
+      setCompletionOpen(true);
+
       toast.success(
         `Committed: ${res.createdCount} created (${res.authCreatedCount} Auth accounts), ${res.existingCount} existing, ${res.failedCount} failed.`,
       );
@@ -392,11 +435,9 @@ export function BulkImportPage() {
   };
 
   const handleRetryFailed = () => {
-    if (!commitResult) return;
-    const failedRowNums = new Set(commitResult.errors.map((e) => e.row));
-    const retryList = previewRows.filter((r) => failedRowNums.has(r._row_number));
-    if (retryList.length === 0) return;
-    void executeCommit(retryList);
+    if (lastFailedRows.length === 0) return;
+    setCompletionOpen(false);
+    void executeCommit(lastFailedRows);
   };
 
   const allOnPageSelected =
@@ -791,6 +832,135 @@ export function BulkImportPage() {
             </div>
           </div>
         )}
+
+        {/* Bulk Import Completion Dialog */}
+        <Dialog open={completionOpen} onOpenChange={setCompletionOpen}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-primary">
+                <CheckCircle2 className="h-5 w-5 text-[#1E7E34]" />
+                Bulk Import Completed
+              </DialogTitle>
+              <DialogDescription>
+                {commitResult?.datasetLabel} • File: {commitResult?.committedFileName || 'Uploaded sheet'}
+              </DialogDescription>
+            </DialogHeader>
+            {commitResult && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="rounded-lg bg-surface-container-low p-3">
+                    <span className="text-text-muted block">Total Processed</span>
+                    <span className="text-lg font-extrabold text-text-primary">{commitResult.total}</span>
+                  </div>
+                  <div className="rounded-lg bg-[#E8F5E9] p-3">
+                    <span className="text-[#1E7E34] block">Records Created</span>
+                    <span className="text-lg font-extrabold text-[#1E7E34]">{commitResult.createdCount}</span>
+                  </div>
+                  <div className="rounded-lg bg-[#E3F2FD] p-3">
+                    <span className="text-[#1565C0] block">Updated</span>
+                    <span className="text-lg font-extrabold text-[#1565C0]">{commitResult.updatedCount ?? 0}</span>
+                  </div>
+                  <div className="rounded-lg bg-[#F3E8FA] p-3">
+                    <span className="text-[#681B91] block">Auth Created</span>
+                    <span className="text-lg font-extrabold text-[#681B91]">{commitResult.authCreatedCount}</span>
+                  </div>
+                  <div className="rounded-lg bg-[#FFF8E1] p-3">
+                    <span className="text-[#B78103] block">Skipped / Existing</span>
+                    <span className="text-lg font-extrabold text-[#B78103]">
+                      {commitResult.skippedCount ?? commitResult.existingCount}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-[#FFEBEE] p-3">
+                    <span className="text-[#D32F2F] block">Failed</span>
+                    <span className="text-lg font-extrabold text-[#D32F2F]">{commitResult.failedCount}</span>
+                  </div>
+                </div>
+
+                {commitResult.breakdowns &&
+                  (Object.keys(commitResult.breakdowns.departments).length > 0 ||
+                    Object.keys(commitResult.breakdowns.years).length > 0 ||
+                    Object.keys(commitResult.breakdowns.semesters).length > 0 ||
+                    Object.keys(commitResult.breakdowns.sections).length > 0) && (
+                    <div className="rounded-xl border border-border-subtle bg-surface-container-low p-3 space-y-2 text-xs">
+                      <p className="font-bold text-primary">Processed Breakdown</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Object.entries(commitResult.breakdowns.departments).map(([k, v]) => (
+                          <span key={`d-${k}`} className="rounded-full bg-[#F3E8FA] px-2.5 py-0.5 font-semibold text-[#681B91]">
+                            {k}: {v}
+                          </span>
+                        ))}
+                        {Object.entries(commitResult.breakdowns.years).map(([k, v]) => (
+                          <span key={`y-${k}`} className="rounded-full bg-surface-white border border-border-subtle px-2.5 py-0.5 font-semibold">
+                            {k}: {v}
+                          </span>
+                        ))}
+                        {Object.entries(commitResult.breakdowns.semesters).map(([k, v]) => (
+                          <span key={`sm-${k}`} className="rounded-full bg-surface-white border border-border-subtle px-2.5 py-0.5 font-semibold">
+                            {k}: {v}
+                          </span>
+                        ))}
+                        {Object.entries(commitResult.breakdowns.sections).map(([k, v]) => (
+                          <span key={`sc-${k}`} className="rounded-full bg-surface-white border border-border-subtle px-2.5 py-0.5 font-semibold">
+                            {k}: {v}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                {commitResult.errors.length > 0 && (
+                  <div className="rounded-xl border border-[#FFCDD2] bg-[#FFEBEE] p-3 text-xs space-y-1 max-h-36 overflow-y-auto">
+                    <p className="font-bold text-[#B71C1C]">Row Errors ({commitResult.errors.length})</p>
+                    {commitResult.errors.slice(0, 10).map((e, i) => (
+                      <p key={i} className="text-[#B71C1C]">
+                        Row {e.row}: {e.message}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  {commitResult.failedCount > 0 && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          exportRecordsToCsv(
+                            `failed_${dataset}_${Date.now()}.csv`,
+                            commitResult.errors.map((e) => ({
+                              row: e.row,
+                              error: e.message,
+                            })),
+                          )
+                        }
+                      >
+                        Download Failure Report
+                      </Button>
+                      {lastFailedRows.length > 0 && (
+                        <Button type="button" size="sm" variant="outline" onClick={handleRetryFailed}>
+                          <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                          Retry Failed
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  <Link
+                    to="/admin/users"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-3 py-1.5 text-xs font-bold text-primary hover:bg-[#F3E8FA]"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    View Imported Users
+                  </Link>
+                  <Button type="button" size="sm" onClick={() => setCompletionOpen(false)}>
+                    Done
+                  </Button>
+                </div>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
 
         {/* Confirm Commit Dialog */}
         <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>

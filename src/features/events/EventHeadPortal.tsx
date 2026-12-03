@@ -1,17 +1,22 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  AlertTriangle,
   Bell,
   Calendar,
   CheckCircle2,
   ClipboardList,
   FilePlus2,
+  Image as ImageIcon,
   Plus,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   User,
   Users,
   XCircle,
@@ -45,8 +50,15 @@ import {
   fetchOdApplications,
   fetchStudentsList,
 } from '@/services/passproofService';
+import {
+  AdvancedFilters,
+  applyOdFilters,
+  EMPTY_FILTERS,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
 import type { OdApplication } from '@/types/domain';
@@ -141,6 +153,22 @@ export function EventHeadDashboard() {
             countLabel="participants"
           />
           <FeatureCard
+            title="Approved Event ODs"
+            description="View HOD-approved event passes and revoke if needed."
+            icon={ShieldCheck}
+            to="/event-head/approved"
+            count={eventOds.filter((o) => o.status === 'hod_approved').length}
+            countLabel="approved"
+          />
+          <FeatureCard
+            title="Revoked Event Passes"
+            description="Review revoked event passes and reasons."
+            icon={ShieldAlert}
+            to="/event-head/revoked"
+            count={eventOds.filter((o) => o.status === 'revoked').length}
+            countLabel="revoked"
+          />
+          <FeatureCard
             title="Notifications"
             description="Participant approval and rejection updates."
             icon={Bell}
@@ -161,6 +189,7 @@ export function CreateEventPage() {
 
   const [eventName, setEventName] = useState('');
   const [eventType, setEventType] = useState('Technical Symposium');
+  const [clubName, setClubName] = useState('');
   const [organizer, setOrganizer] = useState('Rajalakshmi Engineering College');
   const [venue, setVenue] = useState('');
   const [description, setDescription] = useState('');
@@ -172,6 +201,8 @@ export function CreateEventPage() {
   const [regDeadlineTime, setRegDeadlineTime] = useState('17:00');
   const [maxCapacity, setMaxCapacity] = useState('');
   const [instructions, setInstructions] = useState('');
+  const [posterFile, setPosterFile] = useState<File | null>(null);
+  const [posterPreview, setPosterPreview] = useState<string | null>(null);
   const [publishNow, setPublishNow] = useState(true);
   const [departmentId, setDepartmentId] = useState('');
   const [saving, setSaving] = useState(false);
@@ -212,12 +243,25 @@ export function CreateEventPage() {
 
       if (!ay?.id) throw new Error('No current academic year configured.');
 
+      let posterPath: string | null = null;
+      if (posterFile) {
+        const ext = posterFile.name.split('.').pop()?.toLowerCase() || 'png';
+        const storagePath = `posters/${user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error: uploadErr } = await supabase.storage
+          .from('event-posters')
+          .upload(storagePath, posterFile, { upsert: true });
+        if (uploadErr) throw uploadErr;
+        posterPath = storagePath;
+      }
+
       const { data: created, error } = await supabase
         .from('events')
         .insert({
           event_name: eventName.trim(),
           event_type: eventType,
           category: eventType,
+          club_name: clubName.trim() || null,
+          poster_path: posterPath,
           organizer: organizer.trim(),
           venue: venue.trim(),
           description: description.trim(),
@@ -394,6 +438,63 @@ export function CreateEventPage() {
             onChange={(e) => setInstructions(e.target.value)}
           />
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-border-subtle bg-surface-container-low p-3.5">
+          <div className="space-y-1">
+            <Label htmlFor="ev-club">Club / Association Name (Optional)</Label>
+            <Input
+              id="ev-club"
+              placeholder="e.g., IEEE Student Branch, Coding Club"
+              value={clubName}
+              onChange={(e) => setClubName(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ev-poster">Event Poster (Optional)</Label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-white px-3 py-2 text-xs font-semibold text-primary hover:bg-[#F3E8FA]">
+                <Upload className="h-3.5 w-3.5" />
+                <span>{posterFile ? 'Replace Poster' : 'Upload Poster'}</span>
+                <input
+                  id="ev-poster"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] ?? null;
+                    setPosterFile(f);
+                    if (f) {
+                      const reader = new FileReader();
+                      reader.onload = () => setPosterPreview(String(reader.result || ''));
+                      reader.readAsDataURL(f);
+                    } else {
+                      setPosterPreview(null);
+                    }
+                  }}
+                />
+              </label>
+              {posterFile && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setPosterFile(null);
+                    setPosterPreview(null);
+                  }}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+            {posterPreview && (
+              <img
+                src={posterPreview}
+                alt="Event poster preview"
+                className="mt-2 h-24 w-auto rounded-lg border border-border-subtle object-cover"
+              />
+            )}
+          </div>
+        </div>
         <label className="flex items-center gap-2.5 text-xs font-bold text-primary cursor-pointer">
           <input
             type="checkbox"
@@ -462,7 +563,14 @@ export function ManageEventParticipantsPage() {
   const { eventId } = useParams();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
+  const [selectedToAdd, setSelectedToAdd] = useState<Record<string, boolean>>({});
+  const [adding, setAdding] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [posterUrl, setPosterUrl] = useState<string | null>(null);
+  const [conflictDialog, setConflictDialog] = useState<{
+    addedCount: number;
+    conflicts: Array<{ student_id: string; student_name?: string; roll_no?: string; conflict_reason?: string }>;
+  } | null>(null);
 
   const eventQuery = useQuery({
     queryKey: ['event-detail', eventId],
@@ -502,26 +610,56 @@ export function ManageEventParticipantsPage() {
     })
     .slice(0, 15);
 
-  const handleAddStudent = async (studentId: string) => {
+  const handleAddStudents = async (studentIds: string[]) => {
+    if (studentIds.length === 0) return;
+    setAdding(true);
     try {
-      const { error } = await supabase.from('event_participants').insert({
-        event_id: eventId!,
-        student_id: studentId,
-        status: 'draft',
+      const { data, error } = await supabase.rpc('event_head_add_participants', {
+        p_event_id: eventId!,
+        p_student_ids: studentIds,
       });
       if (error) throw error;
-      toast.success('Student added to event roster.');
+      const res = (data ?? {}) as {
+        added_count?: number;
+        conflicts?: Array<{ student_id: string; student_name?: string; roll_no?: string; conflict_reason?: string }>;
+      };
+      const addedCount = res.added_count ?? 0;
+      const conflicts = res.conflicts ?? [];
+      if (addedCount > 0) {
+        toast.success(`${addedCount} student(s) added to event roster.`);
+      }
+      if (conflicts.length > 0) {
+        setConflictDialog({ addedCount, conflicts });
+      }
+      setSelectedToAdd({});
+      await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const handleRemove = async (id: string) => {
+    try {
+      const { error } = await supabase.rpc('event_head_remove_participant', {
+        p_participant_id: id,
+      });
+      if (error) throw error;
+      toast.success('Participant removed.');
       await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
     } catch (err) {
       toast.error(extractErrorMessage(err));
     }
   };
 
-  const handleRemove = async (id: string) => {
+  const handleOpenPoster = async (posterPath: string) => {
     try {
-      const { error } = await supabase.from('event_participants').delete().eq('id', id);
-      if (error) throw error;
-      await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
+      const { data, error } = await supabase.storage
+        .from('event-posters')
+        .createSignedUrl(posterPath, 300);
+      if (error || !data?.signedUrl) throw error ?? new Error('Unable to load poster');
+      setPosterUrl(data.signedUrl);
     } catch (err) {
       toast.error(extractErrorMessage(err));
     }
@@ -542,7 +680,10 @@ export function ManageEventParticipantsPage() {
         {ev && (
           <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
             <div>
-              <Badge variant="lavender">{ev.status.toUpperCase()}</Badge>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="lavender">{ev.status.toUpperCase()}</Badge>
+                {ev.club_name && <Badge variant="gold">{ev.club_name}</Badge>}
+              </div>
               <h2 className="text-base font-bold text-primary mt-1">{ev.event_name}</h2>
               <p className="text-xs text-text-muted">
                 <Calendar className="h-3.5 w-3.5 inline mr-1" />
@@ -550,6 +691,16 @@ export function ManageEventParticipantsPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {ev.poster_path && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleOpenPoster(ev.poster_path)}
+                >
+                  <ImageIcon className="mr-1 h-3.5 w-3.5" />
+                  View Poster
+                </Button>
+              )}
               {ev.status === 'draft' && (
                 <Button
                   size="sm"
@@ -572,33 +723,33 @@ export function ManageEventParticipantsPage() {
               {['registration_open', 'registration_closed', 'submission_revoked', 'published', 'draft'].includes(
                 ev.status,
               ) && (
-                <Button
-                  size="sm"
-                  disabled={submitting}
-                  onClick={async () => {
-                    setSubmitting(true);
-                    try {
-                      const { data, error } = await supabase.rpc('event_head_submit_consolidated_od', {
-                        p_event_id: ev.id,
-                      });
-                      if (error) throw error;
-                      const res = data as { participant_count?: number };
-                      toast.success(
-                        `Consolidated Event OD submitted to HOD (${res?.participant_count ?? 0} participants).`,
-                      );
-                      await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
-                      await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
-                    } catch (err) {
-                      toast.error(extractErrorMessage(err));
-                    } finally {
-                      setSubmitting(false);
-                    }
-                  }}
-                >
-                  <Send className="h-4 w-4" />
-                  {submitting ? 'Submitting...' : 'Submit Consolidated Event OD to HOD'}
-                </Button>
-              )}
+                  <Button
+                    size="sm"
+                    disabled={submitting}
+                    onClick={async () => {
+                      setSubmitting(true);
+                      try {
+                        const { data, error } = await supabase.rpc('event_head_submit_consolidated_od', {
+                          p_event_id: ev.id,
+                        });
+                        if (error) throw error;
+                        const res = data as { participant_count?: number };
+                        toast.success(
+                          `Consolidated Event OD submitted to HOD (${res?.participant_count ?? 0} participants).`,
+                        );
+                        await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
+                        await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
+                      } catch (err) {
+                        toast.error(extractErrorMessage(err));
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                  >
+                    <Send className="h-4 w-4" />
+                    {submitting ? 'Submitting...' : 'Submit Consolidated Event OD to HOD'}
+                  </Button>
+                )}
               {ev.status === 'pending_hod' && (
                 <Button
                   size="sm"
@@ -658,10 +809,28 @@ export function ManageEventParticipantsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Add Participants */}
           <section className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3">
-            <h3 className="text-sm font-bold text-primary flex items-center gap-2">
-              <Users className="h-4 w-4" />
-              Add Participating Students
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-primary flex items-center gap-2">
+                <Users className="h-4 w-4" />
+                Add Participating Students
+              </h3>
+              {Object.values(selectedToAdd).filter(Boolean).length > 0 && (
+                <Button
+                  size="sm"
+                  disabled={adding}
+                  onClick={() =>
+                    void handleAddStudents(
+                      Object.entries(selectedToAdd)
+                        .filter(([, v]) => v)
+                        .map(([id]) => id),
+                    )
+                  }
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  Add Selected ({Object.values(selectedToAdd).filter(Boolean).length})
+                </Button>
+              )}
+            </div>
             <Input
               placeholder="Search student by Roll No or Name..."
               value={search}
@@ -670,13 +839,28 @@ export function ManageEventParticipantsPage() {
             <div className="divide-y divide-surface-container max-h-80 overflow-y-auto">
               {candidateStudents.map((st) => (
                 <div key={st.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <p className="font-bold text-text-primary">{st.full_name}</p>
-                    <p className="text-text-muted">
-                      {st.roll_no} • {st.department_name}
-                    </p>
-                  </div>
-                  <Button size="sm" variant="outline" onClick={() => void handleAddStudent(st.id)}>
+                  <label className="flex items-center gap-2.5 cursor-pointer min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedToAdd[st.id])}
+                      onChange={(e) =>
+                        setSelectedToAdd((prev) => ({ ...prev, [st.id]: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-[#681B91]"
+                    />
+                    <div className="min-w-0">
+                      <p className="font-bold text-text-primary truncate">{st.full_name}</p>
+                      <p className="text-text-muted truncate">
+                        {st.roll_no} • {st.department_name}
+                      </p>
+                    </div>
+                  </label>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={adding}
+                    onClick={() => void handleAddStudents([st.id])}
+                  >
                     <Plus className="h-3.5 w-3.5" />
                     Add
                   </Button>
@@ -700,6 +884,10 @@ export function ManageEventParticipantsPage() {
                     roll_no?: string;
                     departments?: { name?: string };
                   } | null;
+                  const sourceLabel =
+                    p.registration_source === 'event_head_added'
+                      ? 'Added by Event Head'
+                      : 'Self-Registered';
                   return (
                     <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                       <div>
@@ -708,7 +896,10 @@ export function ManageEventParticipantsPage() {
                         </p>
                         <p className="text-text-muted">{st?.departments?.name}</p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant={p.registration_source === 'event_head_added' ? 'gold' : 'muted'}>
+                          {sourceLabel}
+                        </Badge>
                         <Badge variant="lavender">{p.status}</Badge>
                         {p.status === 'draft' && (
                           <button
@@ -727,36 +918,203 @@ export function ManageEventParticipantsPage() {
             )}
           </section>
         </div>
+
+        <Dialog open={Boolean(posterUrl)} onOpenChange={(o) => !o && setPosterUrl(null)}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>{ev?.event_name} — Event Poster</DialogTitle>
+            </DialogHeader>
+            {posterUrl && (
+              <img
+                src={posterUrl}
+                alt={ev?.event_name || 'Event poster'}
+                className="w-full max-h-[70vh] rounded-lg object-contain bg-surface-container-low"
+              />
+            )}
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={Boolean(conflictDialog)} onOpenChange={(o) => !o && setConflictDialog(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-[#B78103]">
+                <AlertTriangle className="h-5 w-5" />
+                Schedule Conflict Detected
+              </DialogTitle>
+              <DialogDescription>
+                {conflictDialog?.addedCount ?? 0} eligible student(s) were added.{' '}
+                {conflictDialog?.conflicts.length ?? 0} student(s) could not be added due to overlapping OD/event schedules:
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {(conflictDialog?.conflicts ?? []).map((c, idx) => (
+                <div
+                  key={`${c.student_id}-${idx}`}
+                  className="rounded-lg border border-[#FFE082] bg-[#FFF8E1] p-2.5 text-xs"
+                >
+                  <p className="font-bold text-text-primary">
+                    {c.student_name || 'Student'} {c.roll_no ? `(${c.roll_no})` : ''}
+                  </p>
+                  <p className="text-[#795900]">
+                    {c.conflict_reason || 'Overlapping event or approved OD schedule'}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end">
+              <Button onClick={() => setConflictDialog(null)}>Understood</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
     </AppShell>
   );
 }
 
 export function EventTrackingPage() {
+  const queryClient = useQueryClient();
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
+
   const odsQuery = useQuery({
     queryKey: ['eh-tracking'],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications(),
   });
 
-  const eventOds = (odsQuery.data ?? []).filter((o) => o.od_type === 'event');
+  const eventOds = useMemo(
+    () => (odsQuery.data ?? []).filter((o) => o.od_type === 'event'),
+    [odsQuery.data],
+  );
+  const filtered = useMemo(() => applyOdFilters(eventOds, filters), [eventOds, filters]);
 
   return (
     <AppShell
       title="Event OD Approval Tracking"
       breadcrumbs={[{ label: 'Event Head', to: '/event-head/dashboard' }, { label: 'Tracking' }]}
     >
-      {odsQuery.isLoading ? (
-        <CardSkeleton count={4} />
-      ) : eventOds.length === 0 ? (
-        <EmptyStateCard title="No submitted event ODs" description="Submit an event roster to track per-student approvals." />
-      ) : (
-        <ResponsiveCardGrid variant="detail">
-          {eventOds.map((od) => (
-            <ODApplicationCard key={od.id} od={od} />
-          ))}
-        </ResponsiveCardGrid>
-      )}
+      <div className="space-y-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filtered.length}
+          showDepartment
+          showStatus
+          showAcademicFilters
+        />
+        {odsQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : filtered.length === 0 ? (
+          <EmptyStateCard title="No submitted event ODs" description="Submit an event roster to track per-student approvals." />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {filtered.map((od) => (
+              <ODApplicationCard
+                key={od.id}
+                od={od}
+                actions={
+                  od.status === 'hod_approved' ? (
+                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                      <XCircle className="mr-1 h-3.5 w-3.5" />
+                      Revoke Pass
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+
+        <RevokeOdDialog
+          od={revokeTarget}
+          actingRole="event_head"
+          onClose={() => setRevokeTarget(null)}
+          onRevoked={async () => {
+            await queryClient.invalidateQueries({ queryKey: ['eh-tracking'] });
+            await queryClient.invalidateQueries({ queryKey: ['eh-ods'] });
+          }}
+        />
+      </div>
+    </AppShell>
+  );
+}
+
+export function EventHeadRecordsPage({
+  mode,
+}: {
+  mode: 'approved' | 'rejected' | 'revoked';
+}) {
+  const queryClient = useQueryClient();
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
+
+  const odsQuery = useQuery({
+    queryKey: ['eh-records', mode],
+    enabled: isSupabaseConfigured,
+    queryFn: () => fetchOdApplications(),
+  });
+
+  const scoped = useMemo(() => {
+    const eventOds = (odsQuery.data ?? []).filter((o) => o.od_type === 'event');
+    if (mode === 'approved') return eventOds.filter((o) => o.status === 'hod_approved');
+    if (mode === 'rejected') return eventOds.filter((o) => o.status === 'rejected');
+    return eventOds.filter((o) => o.status === 'revoked');
+  }, [odsQuery.data, mode]);
+
+  const filtered = useMemo(() => applyOdFilters(scoped, filters), [scoped, filters]);
+  const title =
+    mode === 'approved'
+      ? 'Approved Event ODs'
+      : mode === 'rejected'
+        ? 'Rejected Event ODs'
+        : 'Revoked Event Passes';
+
+  return (
+    <AppShell
+      title={title}
+      breadcrumbs={[{ label: 'Event Head', to: '/event-head/dashboard' }, { label: title }]}
+    >
+      <div className="space-y-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filtered.length}
+          showDepartment
+          showAcademicFilters
+        />
+        {odsQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : filtered.length === 0 ? (
+          <EmptyStateCard title={`No ${mode} event records`} description="No event OD records match your filters." />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {filtered.map((od) => (
+              <ODApplicationCard
+                key={od.id}
+                od={od}
+                actions={
+                  mode === 'approved' && od.status === 'hod_approved' ? (
+                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                      <XCircle className="mr-1 h-3.5 w-3.5" />
+                      Revoke Pass
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ))}
+          </ResponsiveCardGrid>
+        )}
+
+        <RevokeOdDialog
+          od={revokeTarget}
+          actingRole="event_head"
+          onClose={() => setRevokeTarget(null)}
+          onRevoked={async () => {
+            await queryClient.invalidateQueries({ queryKey: ['eh-records'] });
+            await queryClient.invalidateQueries({ queryKey: ['eh-ods'] });
+          }}
+        />
+      </div>
     </AppShell>
   );
 }
@@ -764,6 +1122,7 @@ export function EventTrackingPage() {
 export function EventHeadRetrospectivePage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -775,8 +1134,16 @@ export function EventHeadRetrospectivePage() {
     queryFn: () => fetchOdApplications({ statuses: ['pending_event_head'] }),
   });
 
-  const pendingList = odsQuery.data ?? [];
-  const selectedList = pendingList.filter((o) => prb.selectedIds[o.id]);
+  const pendingList = useMemo(() => odsQuery.data ?? [], [odsQuery.data]);
+  const reviewedMap = useMemo(
+    () => Object.fromEntries(pendingList.map((o) => [o.id, prb.isProofViewed(o)])),
+    [pendingList, prb],
+  );
+  const filteredList = useMemo(
+    () => applyOdFilters(pendingList, filters, reviewedMap),
+    [pendingList, filters, reviewedMap],
+  );
+  const selectedList = filteredList.filter((o) => prb.selectedIds[o.id]);
 
   const handleViewProof = (od: OdApplication) => {
     void prb.openProofViewer(od);
@@ -833,23 +1200,35 @@ export function EventHeadRetrospectivePage() {
       ]}
     >
       <div className="space-y-4">
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={filteredList.length}
+          showDepartment
+          showProofStatus
+          showAcademicFilters
+        />
         {odsQuery.isLoading ? (
           <CardSkeleton count={4} />
-        ) : (odsQuery.data ?? []).length === 0 ? (
+        ) : filteredList.length === 0 ? (
           <EmptyStateCard
             title="No pending Retrospective ODs"
-            description="All post-event attendance claims have been verified."
+            description="No post-event attendance claims match your current filters."
           />
         ) : (
           <>
             <BulkApprovalBar
               selectedCount={selectedList.length}
-              filteredCount={pendingList.length}
+              filteredCount={filteredList.length}
               eligibleSelectedCount={selectedList.filter((o) => prb.isProofViewed(o)).length}
-              eligibleFilteredCount={pendingList.filter((o) => prb.isProofViewed(o)).length}
-              allPageSelected={pendingList.length > 0 && pendingList.every((o) => prb.selectedIds[o.id])}
-              onSelectAllPage={(c) => prb.selectAllPage(pendingList, c)}
+              eligibleFilteredCount={filteredList.filter((o) => prb.isProofViewed(o)).length}
+              allPageSelected={filteredList.length > 0 && filteredList.every((o) => prb.selectedIds[o.id])}
+              onSelectAllPage={(c) => prb.selectAllPage(filteredList, c)}
+              onSelectAllFiltered={() => prb.selectAllFiltered(filteredList)}
               onClearSelection={prb.clearSelection}
+              candidates={filteredList}
+              isProofViewed={prb.isProofViewed}
+              isEventHead
               busy={prb.bulkBusy}
               actionLabel="Verify Attendance"
               onApproveSelected={async () => {
@@ -858,13 +1237,18 @@ export function EventHeadRetrospectivePage() {
                 return res;
               }}
               onApproveAllFiltered={async () => {
-                const res = await prb.runBulkApprove(pendingList, 'Attendance verified in bulk by Event Head');
+                const res = await prb.runBulkApprove(filteredList, 'Attendance verified in bulk by Event Head');
+                await queryClient.invalidateQueries({ queryKey: ['eh-retrospective-ods'] });
+                return res;
+              }}
+              onIntelligentApprove={async (ids, opts) => {
+                const res = await prb.runIntelligentBulkApprove(ids, opts);
                 await queryClient.invalidateQueries({ queryKey: ['eh-retrospective-ods'] });
                 return res;
               }}
             />
             <ResponsiveCardGrid variant="detail">
-              {pendingList.map((od) => (
+              {filteredList.map((od) => (
                 <ApprovalRequestCard
                   key={od.id}
                   od={od}
