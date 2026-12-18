@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { BellRing, BookOpen, Building2, KeyRound, Phone, ShieldCheck, Users } from 'lucide-react';
+import { BellRing, BookOpen, Building2, KeyRound, Pencil, Phone, Save, ShieldCheck, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
@@ -22,6 +22,11 @@ export function ProfilePage() {
   const [otp, setOtp] = useState('');
   const [otpPending, setOtpPending] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editFullName, setEditFullName] = useState(user?.full_name || '');
+  const [editPhone, setEditPhone] = useState(user?.phone_number || '');
+  const [editAddress, setEditAddress] = useState(user?.address || '');
+  const [savingProfile, setSavingProfile] = useState(false);
   const [pushStatus, setPushStatus] = useState<string>(
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   );
@@ -193,6 +198,30 @@ export function ProfilePage() {
     }
   };
 
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editFullName.trim() || editFullName.trim().length < 2) {
+      toast.error('Full name must be at least 2 characters.');
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const { error } = await supabase.rpc('update_my_profile', {
+        p_full_name: editFullName.trim(),
+        p_phone_number: editPhone.trim() || null,
+        p_address: editAddress.trim() || null,
+      });
+      if (error) throw error;
+      await refreshProfile();
+      setEditingProfile(false);
+      toast.success('Profile updated successfully.');
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
   return (
     <AppShell title="My Profile & Security">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -205,8 +234,68 @@ export function ProfilePage() {
               avatarUrl={user.avatar_url}
               onUpdated={refreshProfile}
             />
-            <Badge variant="lavender">{ROLE_LABELS[user.role]}</Badge>
+            <div className="flex items-center gap-2">
+              <Badge variant="lavender">{ROLE_LABELS[user.role]}</Badge>
+              {!editingProfile && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setEditFullName(user.full_name || '');
+                    setEditPhone(user.phone_number || '');
+                    setEditAddress(user.address || '');
+                    setEditingProfile(true);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Profile
+                </Button>
+              )}
+            </div>
           </div>
+
+          {editingProfile && (
+            <form onSubmit={handleSaveProfile} className="rounded-xl border border-[#E7B4FF] bg-[#FBF7FE] p-3.5 space-y-3">
+              <div className="space-y-1">
+                <Label htmlFor="edit-profile-name">Full Name</Label>
+                <Input
+                  id="edit-profile-name"
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="edit-profile-phone">Contact Phone</Label>
+                <Input
+                  id="edit-profile-phone"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  placeholder="+91 9876543210"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="edit-profile-address">Address</Label>
+                <Input
+                  id="edit-profile-address"
+                  value={editAddress}
+                  onChange={(e) => setEditAddress(e.target.value)}
+                  placeholder="City / Residential address"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => setEditingProfile(false)} disabled={savingProfile}>
+                  <X className="h-3.5 w-3.5" />
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" disabled={savingProfile}>
+                  <Save className="h-3.5 w-3.5" />
+                  {savingProfile ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
             <div className="rounded-lg bg-surface-container-low p-2.5">

@@ -239,6 +239,25 @@ export function applyOdFilters(
     if (filters.toDate && r.start_date > filters.toDate) return false;
     if (filters.yearOfStudy && String(r.year_of_study ?? '') !== filters.yearOfStudy) return false;
     if (filters.section && !(r.class_name ?? '').toUpperCase().includes(filters.section.toUpperCase())) return false;
+    if (filters.academicYear) {
+      const ayRec = r as { academic_year_label?: string; academic_year_id?: string };
+      const ayLabel = ayRec.academic_year_label ?? '';
+      if (ayLabel && ayLabel !== filters.academicYear && ayRec.academic_year_id !== filters.academicYear) return false;
+    }
+    if (filters.semesterNumber) {
+      const semNum = (r as { semester_number?: number }).semester_number;
+      if (semNum !== undefined && String(semNum) !== filters.semesterNumber) return false;
+    } else if (filters.semesterType) {
+      const semNum = (r as { semester_number?: number }).semester_number;
+      if (semNum !== undefined) {
+        if (filters.semesterType === 'odd' && semNum % 2 === 0) return false;
+        if (filters.semesterType === 'even' && semNum % 2 !== 0) return false;
+      }
+    }
+    if (filters.clubName) {
+      const club = ((r as { club_name?: string }).club_name ?? r.organizer ?? '').toLowerCase();
+      if (!club.includes(filters.clubName.toLowerCase())) return false;
+    }
     if (filters.eventCategory && !(r.event_category ?? '').toLowerCase().includes(filters.eventCategory.toLowerCase())) return false;
     if (filters.proofStatus && reviewedMap) {
       const isRev = Boolean(reviewedMap[r.id]);

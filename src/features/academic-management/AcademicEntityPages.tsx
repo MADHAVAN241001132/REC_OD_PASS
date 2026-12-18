@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Download, Plus, Upload } from 'lucide-react';
+import { Download, Pencil, Plus, Upload } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '@/layouts/AppShell';
 import { Button } from '@/components/ui/button';
@@ -20,6 +20,12 @@ import {
   SubjectCard,
 } from '@/components/shared/cards';
 import { ViewModeToggle, useViewModePreference } from '@/components/shared/ViewModeToggle';
+import {
+  AdvancedFilters,
+  EMPTY_FILTERS,
+  type FilterState,
+} from '@/components/shared/AdvancedFilters';
+import { EditStudentModal, type EditableStudentRecord } from '@/components/shared/EditStudentModal';
 import {
   fetchAcademicYears,
   fetchClasses,
@@ -464,17 +470,33 @@ export function FacultyManagementPage() {
 
 export function StudentManagementPage() {
   const [viewMode, setViewMode] = useViewModePreference('academic-students', 'card');
-  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [editTarget, setEditTarget] = useState<EditableStudentRecord | null>(null);
   const studentsQuery = useQuery({
     queryKey: ['students-list'],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchStudentsList(),
   });
 
-  const rows = (studentsQuery.data ?? []).filter((s) => {
-    const q = search.trim().toLowerCase();
-    return !q || s.full_name.toLowerCase().includes(q) || s.roll_no.toLowerCase().includes(q);
-  });
+  const rows = useMemo(() => {
+    const q = filters.search.trim().toLowerCase();
+    const list = (studentsQuery.data ?? []).filter((s) => {
+      if (filters.department && s.department_name !== filters.department) return false;
+      if (filters.yearOfStudy && String(s.year_of_study ?? '') !== filters.yearOfStudy) return false;
+      if (filters.section && !(s.section ?? '').toUpperCase().includes(filters.section.toUpperCase())) return false;
+      if (!q) return true;
+      return (
+        s.full_name.toLowerCase().includes(q) ||
+        s.roll_no.toLowerCase().includes(q) ||
+        (s.email ?? '').toLowerCase().includes(q) ||
+        (s.department_name ?? '').toLowerCase().includes(q)
+      );
+    });
+    if (filters.sortBy === 'student_az') {
+      return [...list].sort((a, b) => a.full_name.localeCompare(b.full_name));
+    }
+    return list;
+  }, [studentsQuery.data, filters]);
 
   return (
     <AppShell
@@ -486,46 +508,64 @@ export function StudentManagementPage() {
       ]}
     >
       <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <Input
-            placeholder="Search students by Roll Number or Name..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="sm:max-w-sm"
-          />
-          <div className="flex items-center gap-2">
-            <ViewModeToggle mode={viewMode} onChange={setViewMode} />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                void exportRecordsToExcel(
-                  'rec_students.xlsx',
-                  'Students',
-                  rows.map((r) => ({
-                    roll_no: r.roll_no,
-                    full_name: r.full_name,
-                    department: r.department_name || '',
-                    year: r.year_of_study,
-                    section: r.section,
-                  })),
-                )
-              }
-            >
-              <Download className="h-4 w-4" />
-              Export
-            </Button>
-          </div>
+        <AdvancedFilters
+          value={filters}
+          onChange={setFilters}
+          matchingCount={rows.length}
+          showDepartment
+          showStatus={false}
+          showAcademicFilters
+          showOdFields={false}
+          placeholder="Search students by Roll Number, Name, or Email..."
+        />
+        <div className="flex items-center justify-end gap-2">
+          <ViewModeToggle mode={viewMode} onChange={setViewMode} />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void exportRecordsToExcel(
+                'rec_students.xlsx',
+                'Students',
+                rows.map((r) => ({
+                  roll_no: r.roll_no,
+                  full_name: r.full_name,
+                  department: r.department_name || '',
+                  year: r.year_of_study,
+                  section: r.section,
+                  email: r.email || '',
+                })),
+              )
+            }
+          >
+            <Download className="h-4 w-4" />
+            Export ({rows.length})
+          </Button>
         </div>
 
         {studentsQuery.isLoading ? (
           <CardSkeleton count={6} />
         ) : rows.length === 0 ? (
-          <EmptyStateCard title="No students found" description="Provision students or run a bulk Excel import." />
+          <EmptyStateCard title="No students found" description="Provision students or adjust your active filters." />
         ) : viewMode === 'card' ? (
           <ResponsiveCardGrid variant="detail">
             {rows.map((s) => (
-              <StudentCard key={s.id} student={s} />
+              <StudentCard
+                key={s.id}
+                student={s}
+                actions={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setEditTarget(s)}
+                    className="w-full text-xs"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Student Details
+                  </Button>
+                }
+              />
             ))}
           </ResponsiveCardGrid>
         ) : (
@@ -537,6 +577,7 @@ export function StudentManagementPage() {
                   <th className="p-3">Name</th>
                   <th className="p-3">Department</th>
                   <th className="p-3">Year &amp; Sec</th>
+                  <th className="p-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-container">
@@ -546,12 +587,24 @@ export function StudentManagementPage() {
                     <td className="p-3 font-semibold">{s.full_name}</td>
                     <td className="p-3">{s.department_name}</td>
                     <td className="p-3">Year {s.year_of_study} - {s.section}</td>
+                    <td className="p-3 text-right">
+                      <Button type="button" size="sm" variant="outline" onClick={() => setEditTarget(s)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
+        <EditStudentModal
+          student={editTarget}
+          roleScope="admin"
+          open={Boolean(editTarget)}
+          onOpenChange={(o) => !o && setEditTarget(null)}
+        />
       </div>
     </AppShell>
   );

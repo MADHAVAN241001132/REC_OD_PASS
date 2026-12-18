@@ -37,7 +37,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [{ data: profile, error: pErr }, { data: rpcRoles, error: rpcErr }] = await Promise.all([
       supabase
         .from('profiles')
-        .select('id, full_name, email, phone_number, phone_verified, avatar_url, is_active, must_change_password, created_at')
+        .select('id, full_name, email, phone_number, phone_verified, address, avatar_url, is_active, must_change_password, created_at')
         .eq('id', userId)
         .maybeSingle(),
       supabase.rpc('get_my_active_roles'),

@@ -9,6 +9,7 @@ import {
   CheckSquare,
   ClipboardList,
   Layers,
+  Pencil,
   ShieldAlert,
   User,
   UserCheck,
@@ -46,6 +47,7 @@ import {
   EMPTY_FILTERS,
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
+import { EditStudentModal, type EditableStudentRecord } from '@/components/shared/EditStudentModal';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
@@ -449,6 +451,43 @@ export function MentorMenteesPage() {
   const { user } = useAuth();
   const menteesQuery = useMyMenteeIds(user?.id);
   const groupsQuery = useMyMentorGroups(user?.id);
+  const [menteeSearch, setMenteeSearch] = useState<FilterState>(EMPTY_FILTERS);
+  const [editTarget, setEditTarget] = useState<EditableStudentRecord | null>(null);
+  const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
+
+  const filteredMentees = useMemo(() => {
+    const q = menteeSearch.search.trim().toLowerCase();
+    const list = (menteesQuery.data ?? []).filter((m) => {
+      if (!q) return true;
+      return (
+        (m.student_name ?? '').toLowerCase().includes(q) ||
+        (m.roll_no ?? '').toLowerCase().includes(q) ||
+        (m.group_name ?? '').toLowerCase().includes(q) ||
+        (m.class_name ?? '').toLowerCase().includes(q)
+      );
+    });
+    if (menteeSearch.sortBy === 'student_az') {
+      return [...list].sort((a, b) => (a.student_name ?? '').localeCompare(b.student_name ?? ''));
+    }
+    return list;
+  }, [menteesQuery.data, menteeSearch]);
+
+  const handleOpenEditMentee = async (studentId: string) => {
+    setLoadingEditId(studentId);
+    try {
+      const { data, error } = await supabase
+        .from('students')
+        .select('*')
+        .eq('id', studentId)
+        .single();
+      if (error) throw error;
+      setEditTarget(data as EditableStudentRecord);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setLoadingEditId(null);
+    }
+  };
 
   return (
     <AppShell
@@ -484,20 +523,30 @@ export function MentorMenteesPage() {
 
         <section className="space-y-3">
           <h2 className="text-sm font-bold uppercase tracking-wider text-primary">
-            Assigned Mentees ({menteesQuery.data?.length ?? 0})
+            Assigned Mentees ({filteredMentees.length})
           </h2>
+          <AdvancedFilters
+            value={menteeSearch}
+            onChange={setMenteeSearch}
+            matchingCount={filteredMentees.length}
+            showDepartment={false}
+            showStatus={false}
+            showAcademicFilters={false}
+            showOdFields={false}
+            placeholder="Search mentees by name, register no, group, or class..."
+          />
           {menteesQuery.isLoading ? (
             <CardSkeleton count={6} />
           ) : menteesQuery.isError ? (
             <ErrorStateCard message={extractErrorMessage(menteesQuery.error)} onRetry={() => menteesQuery.refetch()} />
-          ) : (menteesQuery.data ?? []).length === 0 ? (
+          ) : filteredMentees.length === 0 ? (
             <EmptyStateCard
-              title="No mentees assigned"
-              description="Ask an Administrator to assign students to your mentor group."
+              title="No mentees found"
+              description="No assigned mentees match your search criteria."
             />
           ) : (
             <ResponsiveCardGrid variant="detail">
-              {(menteesQuery.data ?? []).map((m) => (
+              {filteredMentees.map((m) => (
                 <div
                   key={m.id}
                   className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-2"
@@ -518,18 +567,36 @@ export function MentorMenteesPage() {
                     <p>{m.class_name || 'Assigned Class'}</p>
                     {m.academic_year_label && <p>Academic Year: {m.academic_year_label}</p>}
                   </div>
-                  <div className="pt-1">
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
                     <Link
                       to={`/mentor/mentees/${m.student_id}`}
                       className="text-xs font-bold text-primary-container hover:underline"
                     >
                       View Mentee OD History →
                     </Link>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={loadingEditId === m.student_id}
+                      onClick={() => void handleOpenEditMentee(m.student_id)}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      {loadingEditId === m.student_id ? 'Loading...' : 'Edit Details'}
+                    </Button>
                   </div>
                 </div>
               ))}
             </ResponsiveCardGrid>
           )}
+          <EditStudentModal
+            student={editTarget}
+            roleScope="mentor"
+            open={Boolean(editTarget)}
+            onOpenChange={(o) => !o && setEditTarget(null)}
+            onSaved={() => void menteesQuery.refetch()}
+          />
         </section>
       </div>
     </AppShell>

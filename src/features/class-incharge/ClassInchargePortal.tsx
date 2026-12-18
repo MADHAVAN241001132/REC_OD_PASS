@@ -7,6 +7,7 @@ import {
   Calendar,
   CheckSquare,
   ClipboardList,
+  Pencil,
   ShieldAlert,
   ShieldCheck,
   User,
@@ -42,6 +43,7 @@ import {
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
+import { EditStudentModal, type EditableStudentRecord } from '@/components/shared/EditStudentModal';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -412,9 +414,10 @@ export function ClassInchargeStudentsPage() {
     departments?: { name?: string };
   } | null;
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [editTarget, setEditTarget] = useState<EditableStudentRecord | null>(null);
 
   const studentsQuery = useQuery({
-    queryKey: ['ci-students', cls?.id],
+    queryKey: ['ci-class-students', cls?.id],
     enabled: Boolean(cls?.id && isSupabaseConfigured),
     queryFn: async () => {
       const { data, error } = await supabase
@@ -473,10 +476,31 @@ export function ClassInchargeStudentsPage() {
         ) : (
           <ResponsiveCardGrid variant="detail">
             {filteredStudents.map((st) => (
-              <StudentCard key={st.id} student={st} />
+              <StudentCard
+                key={st.id}
+                student={st}
+                actions={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setEditTarget(st)}
+                    className="w-full text-xs"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Student Details
+                  </Button>
+                }
+              />
             ))}
           </ResponsiveCardGrid>
         )}
+        <EditStudentModal
+          student={editTarget}
+          roleScope="class_incharge"
+          open={Boolean(editTarget)}
+          onOpenChange={(o) => !o && setEditTarget(null)}
+        />
       </div>
     </AppShell>
   );

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CheckSquare,
   GraduationCap,
+  Pencil,
   ShieldAlert,
   ShieldCheck,
   User,
@@ -43,6 +44,7 @@ import {
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
+import { EditStudentModal, type EditableStudentRecord } from '@/components/shared/EditStudentModal';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -384,6 +386,7 @@ export function AhodStudentsPage() {
   const ahodDeptId = ahodRole?.department_id ?? undefined;
   const ahodDeptName = ahodRole?.department_name ?? undefined;
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [editTarget, setEditTarget] = useState<EditableStudentRecord | null>(null);
   const studentsQuery = useQuery({
     queryKey: ['ahod-students', ahodDeptId],
     enabled: isSupabaseConfigured,
@@ -392,16 +395,21 @@ export function AhodStudentsPage() {
 
   const filteredStudents = useMemo(() => {
     const q = filters.search.trim().toLowerCase();
-    return (studentsQuery.data ?? []).filter((st) => {
+    const list = (studentsQuery.data ?? []).filter((st) => {
       if (filters.yearOfStudy && String(st.year_of_study ?? '') !== filters.yearOfStudy) return false;
       if (filters.section && !(st.section ?? '').toUpperCase().includes(filters.section.toUpperCase())) return false;
       if (!q) return true;
       return (
         st.full_name.toLowerCase().includes(q) ||
         st.roll_no.toLowerCase().includes(q) ||
+        (st.email ?? '').toLowerCase().includes(q) ||
         (st.class_name ?? '').toLowerCase().includes(q)
       );
     });
+    if (filters.sortBy === 'student_az') {
+      return [...list].sort((a, b) => a.full_name.localeCompare(b.full_name));
+    }
+    return list;
   }, [studentsQuery.data, filters]);
 
   return (
@@ -419,17 +427,40 @@ export function AhodStudentsPage() {
           showStatus={false}
           showAcademicFilters
           showOdFields={false}
-          placeholder="Search student by name, roll no, or class..."
+          placeholder="Search student by name, roll no, email, or class..."
         />
         {studentsQuery.isLoading ? (
           <CardSkeleton count={6} />
+        ) : filteredStudents.length === 0 ? (
+          <EmptyStateCard title="No students match your filters" description="Try clearing or adjusting your search criteria." />
         ) : (
           <ResponsiveCardGrid variant="detail">
             {filteredStudents.slice(0, 90).map((st) => (
-              <StudentCard key={st.id} student={st} />
+              <StudentCard
+                key={st.id}
+                student={st}
+                actions={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setEditTarget(st)}
+                    className="w-full text-xs"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Student Details
+                  </Button>
+                }
+              />
             ))}
           </ResponsiveCardGrid>
         )}
+        <EditStudentModal
+          student={editTarget}
+          roleScope="ahod"
+          open={Boolean(editTarget)}
+          onOpenChange={(o) => !o && setEditTarget(null)}
+        />
       </div>
     </AppShell>
   );
