@@ -341,13 +341,13 @@ export function HodPendingApprovalsPage() {
     try {
       const { data, error: rpcErr } = await supabase.rpc('hod_sign_and_approve_od', {
         p_od_record_id: od.id,
-        p_remarks: 'Digitally signed and approved by HOD',
+        p_remarks: 'Approved & Digitally Signed by HOD',
       });
       if (rpcErr) throw rpcErr;
 
       const res = data as { pass_id?: string; approval_reference?: string };
       toast.success(
-        `Digitally signed & approved! Pass ${res?.pass_id ?? ''} issued (${res?.approval_reference ?? ''}).`,
+        `Approved & Digitally Signed! Pass ${res?.pass_id ?? ''} issued (${res?.approval_reference ?? ''}).`,
       );
       await queryClient.invalidateQueries({ queryKey: ['hod-pending'] });
       await queryClient.invalidateQueries({ queryKey: ['hod-all-ods'] });
@@ -500,7 +500,7 @@ export function HodPendingApprovalsPage() {
             candidates={filteredPending}
             isProofViewed={prb.isProofViewed}
             busy={prb.bulkBusy || !activeSigQuery.data}
-            actionLabel="Sign & Approve"
+            actionLabel="Approve & Digitally Sign"
             onApproveSelected={async () => {
               const list = filteredPending.filter((o) => prb.selectedIds[o.id]);
               const res = await prb.runBulkApprove(list, 'Bulk digitally signed by HOD');

@@ -62,30 +62,30 @@ const IMPORT_SAMPLE_ROWS: Record<ImportDatasetType, string[][]> = {
     ['CS26501', 'Cloud Computing', 'CSE', '2026-27', '5', '3', 'core'],
   ],
   faculty_subject_mapping: [
-    ['DEMO-FAC-001', 'CS26501', 'CSE', '2026-27', '5', '3', 'A', 'ALL'],
+    ['REC-IT-001', 'IT23511', 'IT', '2026-27', '5', '3', 'A', 'ALL'],
   ],
   student_subject_mapping: [
-    ['DEMO-STU-001', 'CS26501', '2026-27', '5', 'ALL'],
+    ['2116241001001', 'CS23531', '2026-27', '5', 'ALL'],
   ],
   class_timetable: [
-    ['CSE', '2026-27', '5', '3', 'A', '1', '1', '08:30', '09:20', 'CS26501', 'DEMO-FAC-001', 'ALL', 'CSE-301'],
-    ['CSE', '2026-27', '5', '3', 'A', '1', '2', '09:20', '10:10', 'CS26501', 'DEMO-FAC-001', 'ALL', 'CSE-301'],
-    ['CSE', '2026-27', '5', '3', 'A', '2', '3', '10:25', '11:15', 'CS26501', 'DEMO-FAC-001', 'ALL', 'CSE-301'],
+    ['IT', '2026-27', '5', '3', 'A', '2', '1', '08:00', '08:50', 'CS23532', 'REC-IT-015', 'ALL', 'TIFAC-I03'],
+    ['IT', '2026-27', '5', '3', 'A', '3', '1', '08:00', '09:40', 'AI23231', 'REC-IT-010', 'BATCH_1', 'JR1'],
+    ['IT', '2026-27', '5', '3', 'A', '5', '6', '13:20', '15:00', 'AI23231', 'REC-IT-010', 'BATCH_2', 'KFL02'],
   ],
   class_incharge_assignment: [
-    ['DEMO-CI-001', 'CSE', '2026-27', '5', '3', 'A'],
+    ['REC-IT-011', 'IT', '2026-27', '5', '3', 'A'],
   ],
   mentor_mentee_assignment: [
-    ['DEMO-MEN-001', 'DEMO-STU-001', '2026-27', '5'],
+    ['REC-IT-002', '2116241001001', '2026-27', '5'],
   ],
   ahod_assignment: [
-    ['DEMO-AHOD-001', 'CSE'],
+    ['REC-IT-002', 'IT'],
   ],
   hod_assignment: [
-    ['DEMO-HOD-001', 'CSE'],
+    ['REC-IT-001', 'IT'],
   ],
   event_head_assignment: [
-    ['DEMO-EH-001', 'Symposium 2026'],
+    ['REC-IT-004', 'Symposium 2026'],
   ],
 };
 

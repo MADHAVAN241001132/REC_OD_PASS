@@ -58,6 +58,7 @@ import {
   HodAnalyticsPage,
   HodReportsPage,
 } from '@/features/reports/HodAnalyticsAndReports';
+import { RoleReportsPage } from '@/features/reports/RoleReportsPage';
 
 import {
   CreateEventPage,
@@ -160,6 +161,7 @@ export function App() {
               <Route path="/student/records" element={<StudentRecordsPage />} />
               <Route path="/student/passes" element={<StudentPassesPage />} />
               <Route path="/student/timetable" element={<StudentTimetablePage />} />
+              <Route path="/student/reports" element={<RoleReportsPage role="student" basePath="/student" />} />
             </Route>
 
             {/* Faculty Portal */}
@@ -171,6 +173,7 @@ export function App() {
               <Route path="/faculty/class-summary" element={<FacultyClassSummaryPage />} />
               <Route path="/faculty/student-search" element={<Navigate to="/faculty/class-summary" replace />} />
               <Route path="/faculty/verify" element={<FacultyVerifyPassPage />} />
+              <Route path="/faculty/reports" element={<RoleReportsPage role="faculty" basePath="/faculty" />} />
             </Route>
 
             {/* Class Incharge Portal */}
@@ -183,6 +186,7 @@ export function App() {
               <Route path="/class-incharge/students" element={<ClassInchargeStudentsPage />} />
               <Route path="/class-incharge/timetable" element={<Navigate to="/class-incharge/dashboard" replace />} />
               <Route path="/class-incharge/analytics" element={<ClassInchargeAnalyticsPage />} />
+              <Route path="/class-incharge/reports" element={<RoleReportsPage role="class_incharge" basePath="/class-incharge" />} />
             </Route>
 
             {/* Mentor Portal */}
@@ -195,6 +199,7 @@ export function App() {
               <Route path="/mentor/mentees" element={<MentorMenteesPage />} />
               <Route path="/mentor/mentees/:studentId" element={<MentorIndividualHistoryPage />} />
               <Route path="/mentor/history" element={<MentorHistoryPage />} />
+              <Route path="/mentor/reports" element={<RoleReportsPage role="mentor" basePath="/mentor" />} />
             </Route>
 
             {/* AHOD Portal */}
@@ -205,6 +210,7 @@ export function App() {
               <Route path="/ahod/rejected" element={<AhodListPage mode="rejected" />} />
               <Route path="/ahod/revoked" element={<AhodListPage mode="revoked" />} />
               <Route path="/ahod/students" element={<AhodStudentsPage />} />
+              <Route path="/ahod/reports" element={<RoleReportsPage role="ahod" basePath="/ahod" />} />
             </Route>
 
             {/* HOD Portal */}

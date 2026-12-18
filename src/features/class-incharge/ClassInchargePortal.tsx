@@ -241,10 +241,10 @@ export function ClassInchargePendingPage() {
       const { error } = await supabase.rpc('class_incharge_decide_od', {
         p_od_record_id: od.id,
         p_decision: 'approve',
-        p_remarks: 'Approved by Class Incharge',
+        p_remarks: 'Accepted & Forwarded to Mentor',
       });
       if (error) throw error;
-      toast.success('Advance OD forwarded to Mentor.');
+      toast.success('Accepted & Forwarded to Mentor.');
       await queryClient.invalidateQueries({ queryKey: ['ci-pending-ods'] });
       await queryClient.invalidateQueries({ queryKey: ['ci-ods'] });
     } catch (err) {
@@ -320,6 +320,7 @@ export function ClassInchargePendingPage() {
               candidates={filteredList}
               isProofViewed={prb.isProofViewed}
               busy={prb.bulkBusy}
+              actionLabel="Accept & Forward to Mentor"
               onApproveSelected={async () => {
                 const res = await prb.runBulkApprove(selectedList);
                 await queryClient.invalidateQueries({ queryKey: ['ci-pending-ods'] });

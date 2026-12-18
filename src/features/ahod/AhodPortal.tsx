@@ -176,10 +176,10 @@ export function AhodListPage({
       const { error } = await supabase.rpc('ahod_decide_od', {
         p_od_record_id: od.id,
         p_decision: 'approve',
-        p_remarks: 'Recommended by AHOD for HOD digital signature',
+        p_remarks: 'Accepted & Forwarded to HOD',
       });
       if (error) throw error;
-      toast.success('OD forwarded to HOD for digital signature.');
+      toast.success('Accepted & Forwarded to HOD.');
       await queryClient.invalidateQueries({ queryKey: ['ahod-list'] });
       await queryClient.invalidateQueries({ queryKey: ['ahod-ods'] });
     } catch (err) {
@@ -268,6 +268,7 @@ export function AhodListPage({
               candidates={filtered}
               isProofViewed={prb.isProofViewed}
               busy={prb.bulkBusy}
+              actionLabel="Accept & Forward to HOD"
               onApproveSelected={async () => {
                 const res = await prb.runBulkApprove(selectedList);
                 await queryClient.invalidateQueries({ queryKey: ['ahod-list'] });

@@ -104,8 +104,40 @@ export async function fetchSubjectsList(): Promise<Subject[]> {
 export async function fetchTimetablePeriods(filters: {
   classId?: string;
   facultyId?: string;
+  studentId?: string;
   dayOfWeek?: number;
 }): Promise<TimetablePeriod[]> {
+  if (filters.studentId) {
+    const { data: stuData, error: stuErr } = await supabase.rpc('get_student_personal_timetable', {
+      p_student_id: filters.studentId,
+    });
+    if (!stuErr && Array.isArray(stuData) && stuData.length > 0) {
+      return stuData
+        .filter((row: Record<string, unknown>) => !filters.dayOfWeek || Number(row.day_of_week) === filters.dayOfWeek)
+        .map((row: Record<string, unknown>) => ({
+          id: String(row.id),
+          timetable_version_id: String(row.timetable_version_id),
+          department_id: String(row.department_id),
+          academic_year_id: String(row.academic_year_id),
+          semester_id: String(row.semester_id),
+          year_of_study: Number(row.year_of_study),
+          class_id: String(row.class_id),
+          class_name: row.class_name ? String(row.class_name) : undefined,
+          day_of_week: Number(row.day_of_week),
+          period_number: Number(row.period_number),
+          start_time: String(row.start_time),
+          end_time: String(row.end_time),
+          subject_id: String(row.subject_id),
+          subject_code: row.subject_code ? String(row.subject_code) : undefined,
+          subject_name: row.subject_name ? String(row.subject_name) : undefined,
+          faculty_id: row.faculty_id ? String(row.faculty_id) : null,
+          faculty_name: row.faculty_name ? String(row.faculty_name) : null,
+          student_group: String(row.student_group || 'ALL'),
+          room_code: row.room_code ? String(row.room_code) : null,
+        }));
+    }
+  }
+
   let q = supabase
     .from('v_faculty_timetable')
     .select('*')

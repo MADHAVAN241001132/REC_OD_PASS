@@ -946,6 +946,27 @@ export function BulkImportPage() {
                       )}
                     </>
                   )}
+                  {commitResult.results && commitResult.results.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        exportRecordsToCsv(
+                          `login_identifiers_${dataset}_${Date.now()}.csv`,
+                          commitResult.results.map((r) => ({
+                            row: r.row,
+                            identifier: r.identifier ?? '',
+                            email: r.email ?? '',
+                            status: r.status,
+                          })),
+                        )
+                      }
+                    >
+                      <Download className="mr-1 h-3.5 w-3.5" />
+                      Download Login Identifiers
+                    </Button>
+                  )}
                   <Link
                     to="/admin/users"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-3 py-1.5 text-xs font-bold text-primary hover:bg-[#F3E8FA]"

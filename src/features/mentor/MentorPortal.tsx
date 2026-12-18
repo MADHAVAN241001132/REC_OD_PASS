@@ -285,10 +285,10 @@ export function MentorPendingPage() {
       const { error } = await supabase.rpc('mentor_decide_od', {
         p_od_record_id: od.id,
         p_decision: 'approve',
-        p_remarks: 'Verified and approved by Mentor',
+        p_remarks: 'Accepted & Forwarded to AHOD',
       });
       if (error) throw error;
-      toast.success('Advance OD forwarded to AHOD.');
+      toast.success('Accepted & Forwarded to AHOD.');
       await queryClient.invalidateQueries({ queryKey: ['mentor-pending-ods'] });
       await queryClient.invalidateQueries({ queryKey: ['mentor-ods'] });
     } catch (err) {
@@ -362,6 +362,7 @@ export function MentorPendingPage() {
               candidates={filteredList}
               isProofViewed={prb.isProofViewed}
               busy={prb.bulkBusy}
+              actionLabel="Accept & Forward to AHOD"
               onApproveSelected={async () => {
                 const res = await prb.runBulkApprove(selectedList);
                 await queryClient.invalidateQueries({ queryKey: ['mentor-pending-ods'] });

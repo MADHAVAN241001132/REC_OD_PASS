@@ -166,10 +166,14 @@ export function ApprovalRequestCard({
   const canReject = proofRequirementMet;
   const approveLabel =
     mode === 'hod'
-      ? 'Sign & Approve'
+      ? 'Approve & Digitally Sign'
       : mode === 'event_head'
         ? 'Verify Attendance'
-        : 'Approve';
+        : mode === 'class_incharge'
+          ? 'Accept & Forward to Mentor'
+          : mode === 'mentor'
+            ? 'Accept & Forward to AHOD'
+            : 'Accept & Forward to HOD';
 
   return (
     <div className="rounded-xl border border-border-subtle bg-surface-white shadow-rec-card overflow-hidden">

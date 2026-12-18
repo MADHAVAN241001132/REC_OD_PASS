@@ -423,9 +423,13 @@ export function StudentTimetablePage() {
   });
 
   const ttQuery = useQuery({
-    queryKey: ['student-timetable', studentQuery.data?.class_id],
-    enabled: Boolean(studentQuery.data?.class_id && isSupabaseConfigured),
-    queryFn: () => fetchTimetablePeriods({ classId: studentQuery.data!.class_id! }),
+    queryKey: ['student-timetable', studentQuery.data?.id, studentQuery.data?.class_id],
+    enabled: Boolean(studentQuery.data?.id && isSupabaseConfigured),
+    queryFn: () =>
+      fetchTimetablePeriods({
+        studentId: studentQuery.data!.id,
+        classId: studentQuery.data!.class_id ?? undefined,
+      }),
   });
 
   const odQuery = useQuery({

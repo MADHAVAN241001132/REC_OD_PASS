@@ -76,7 +76,7 @@ describe('PassProof UI Components', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: /Sign & Approve/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Approve & Digitally Sign/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /View Proof/i })).toBeInTheDocument();
 
     rerender(
@@ -92,7 +92,7 @@ describe('PassProof UI Components', () => {
     );
 
     expect(screen.getByRole('button', { name: /Viewed/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Sign & Approve/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Approve & Digitally Sign/i })).toBeEnabled();
   });
 
   it('DigitalPassCard renders a genuine SVG QR code and official pass details', () => {
