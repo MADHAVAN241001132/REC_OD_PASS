@@ -45,8 +45,10 @@ export function ProfilePage() {
         found?: boolean;
         student?: {
           roll_no: string;
+          register_no?: string;
           year_of_study: number;
           section: string;
+          class_name?: string;
           department_name?: string;
           academic_year_label?: string;
           semester_label?: string;
@@ -63,15 +65,19 @@ export function ProfilePage() {
           name: string;
           facultyName: string;
           staffId: string;
-          labBatch?: string;
+          designation?: string;
+          facultyEmail?: string;
+          teachingGroup?: string;
         }>;
       };
       if (!d.found || !d.student) return null;
       return {
         student: {
           roll_no: d.student.roll_no,
+          register_no: d.student.register_no || d.student.roll_no,
           year_of_study: d.student.year_of_study,
           section: d.student.section,
+          class_name: d.student.class_name || `Year ${d.student.year_of_study} - Sec ${d.student.section}`,
           departments: { name: d.student.department_name ?? '-' },
           academic_years: { label: d.student.academic_year_label ?? '-' },
           semesters: {
@@ -324,7 +330,7 @@ export function ProfilePage() {
               <span className="font-bold text-text-primary">{user.full_name}</span>
             </div>
             <div className="rounded-lg bg-surface-container-low p-2.5">
-              <span className="text-[10px] uppercase text-text-muted block">Email</span>
+              <span className="text-[10px] uppercase text-text-muted block">Institutional Email</span>
               <span className="font-semibold text-text-primary break-all">{user.email}</span>
             </div>
 
@@ -333,6 +339,12 @@ export function ProfilePage() {
                 <div className="rounded-lg bg-surface-container-low p-2.5">
                   <span className="text-[10px] uppercase text-text-muted block">Register Number</span>
                   <span className="font-mono font-bold text-primary-container">
+                    {studentAcademicQuery.data.student.register_no}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Roll Number</span>
+                  <span className="font-mono font-bold text-text-primary">
                     {studentAcademicQuery.data.student.roll_no}
                   </span>
                 </div>
@@ -343,16 +355,34 @@ export function ProfilePage() {
                   </span>
                 </div>
                 <div className="rounded-lg bg-surface-container-low p-2.5">
-                  <span className="text-[10px] uppercase text-text-muted block">Academic Year &amp; Year</span>
+                  <span className="text-[10px] uppercase text-text-muted block">Academic Year</span>
                   <span className="font-semibold text-text-primary">
-                    {studentAcademicQuery.data.student.academic_years?.label ?? '-'} • Year{' '}
-                    {studentAcademicQuery.data.student.year_of_study}
+                    {studentAcademicQuery.data.student.academic_years?.label ?? '-'}
                   </span>
                 </div>
                 <div className="rounded-lg bg-surface-container-low p-2.5">
-                  <span className="text-[10px] uppercase text-text-muted block">Semester &amp; Section</span>
+                  <span className="text-[10px] uppercase text-text-muted block">Year of Study</span>
                   <span className="font-semibold text-text-primary">
-                    {studentAcademicQuery.data.student.semesters?.label ?? '-'} • Sec{' '}
+                    {['', 'I Year', 'II Year', 'III Year', 'IV Year'][studentAcademicQuery.data.student.year_of_study] || `Year ${studentAcademicQuery.data.student.year_of_study}`}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Semester</span>
+                  <span className="font-semibold text-text-primary">
+                    {studentAcademicQuery.data.student.semesters?.semester_number
+                      ? `Semester ${studentAcademicQuery.data.student.semesters.semester_number}`
+                      : studentAcademicQuery.data.student.semesters?.label ?? '-'}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Class</span>
+                  <span className="font-semibold text-text-primary">
+                    {studentAcademicQuery.data.student.class_name}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Section</span>
+                  <span className="font-semibold text-text-primary">
                     {studentAcademicQuery.data.student.section}
                   </span>
                 </div>
@@ -404,12 +434,12 @@ export function ProfilePage() {
         {/* Student-Only: My Academic Authorities & My Subject Faculty */}
         {isStudent && studentAcademicQuery.data && (
           <>
-            <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3 lg:col-span-2">
+            <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3">
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-primary-container" />
                 <h3 className="text-sm font-bold text-text-primary">My Academic Authorities</h3>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 {[
                   { roleTitle: 'Class Incharge', fallbackName: studentAcademicQuery.data.authorities.ci, details: studentAcademicQuery.data.authorities.ciDetails },
                   { roleTitle: 'Mentor', fallbackName: studentAcademicQuery.data.authorities.mentor, details: studentAcademicQuery.data.authorities.mentorDetails },
@@ -490,16 +520,27 @@ export function ProfilePage() {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
                   {studentAcademicQuery.data.subjectFaculty.map((sf, idx) => (
-                    <div key={`${sf.code}-${idx}`} className="rounded-lg border border-border-subtle bg-surface-container-low p-3">
+                    <div key={`${sf.code}-${idx}`} className="rounded-xl border border-border-subtle bg-surface-container-low p-3.5 space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono font-bold text-primary-container">{sf.code}</span>
-                        <span className="text-[10px] font-mono text-text-muted">{sf.staffId}</span>
+                        <div className="flex items-center gap-1.5">
+                          {sf.teachingGroup && (
+                            <Badge variant="lavender">{sf.teachingGroup}</Badge>
+                          )}
+                          <span className="text-[10px] font-mono text-text-muted">{sf.staffId}</span>
+                        </div>
                       </div>
-                      <p className="font-bold text-text-primary mt-0.5">{sf.name}</p>
-                      <p className="text-text-muted mt-0.5 flex items-center gap-1">
-                        <Building2 className="h-3 w-3" />
+                      <p className="font-bold text-text-primary">{sf.name}</p>
+                      <p className="text-text-primary font-semibold flex items-center gap-1">
+                        <Building2 className="h-3 w-3 text-[#681B91]" />
                         {sf.facultyName}
                       </p>
+                      {sf.designation && (
+                        <p className="text-[11px] text-text-muted">{sf.designation}</p>
+                      )}
+                      {sf.facultyEmail && (
+                        <p className="text-[11px] font-mono text-primary-container truncate">{sf.facultyEmail}</p>
+                      )}
                     </div>
                   ))}
                 </div>
