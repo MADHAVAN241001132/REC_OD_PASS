@@ -301,6 +301,44 @@ export async function fetchMyNotifications(userId: string): Promise<AppNotificat
   return (data ?? []) as AppNotification[];
 }
 
+export interface FacultyTimetableApprovedOd {
+  class_timetable_id: string;
+  day_of_week: number;
+  period_number: number;
+  session_start_time: string;
+  session_end_time: string;
+  subject_id: string;
+  subject_code: string;
+  subject_name: string;
+  class_id: string | null;
+  class_name: string;
+  student_id: string;
+  student_name: string;
+  roll_no: string;
+  od_record_id: string;
+  event_or_reason: string;
+  od_type: string;
+  application_category: string;
+  od_start_date: string;
+  od_end_date: string;
+  od_start_time: string;
+  od_end_time: string;
+  pass_id: string;
+  pass_record_id: string;
+  verification_token: string;
+  hod_approved_at: string | null;
+}
+
+export async function fetchFacultyTimetableApprovedOds(
+  facultyId?: string,
+): Promise<FacultyTimetableApprovedOd[]> {
+  const { data, error } = await supabase.rpc('get_faculty_timetable_approved_ods', {
+    p_faculty_id: facultyId ?? null,
+  });
+  if (error) throw error;
+  return (data ?? []) as FacultyTimetableApprovedOd[];
+}
+
 export async function fetchFacultyOdNotifications(): Promise<FacultyOdNotification[]> {
   const { data, error } = await supabase
     .from('faculty_od_notifications')

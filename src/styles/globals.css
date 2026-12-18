@@ -5,6 +5,17 @@
 @tailwind utilities;
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   html,
   body {
     width: 100%;
@@ -23,15 +34,6 @@
     max-width: 100%;
     min-height: 100dvh;
     overflow-x: clip;
-  }
-
-  /* Prevent iOS Safari auto-zoom & horizontal viewport shift when focusing inputs */
-  @media (max-width: 767px) {
-    input,
-    select,
-    textarea {
-      font-size: 16px;
-    }
   }
 
   .pt-safe {
@@ -59,6 +61,14 @@
   *:focus-visible {
     outline: 2px solid #681b91;
     outline-offset: 2px;
+  }
+}
+
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
 

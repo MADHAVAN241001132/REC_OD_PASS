@@ -20,6 +20,7 @@ import type {
   OdPass,
   TimetablePeriod,
 } from '@/types/domain';
+import type { FacultyTimetableApprovedOd } from '@/services/passproofService';
 
 interface StaffPeriodStudent {
   id: string;
@@ -30,6 +31,8 @@ interface StaffPeriodStudent {
   pass_id: string;
   start_time: string;
   end_time: string;
+  od_start_date?: string;
+  od_end_date?: string;
   status_label: string;
 }
 
@@ -61,6 +64,7 @@ export function WeeklyTimetableGrid({
   periods,
   studentPasses = [],
   facultyNotifications = [],
+  facultyApprovedOds,
   staffApprovedOds = [],
   initialViewLayout = 'weekly',
   semesterLabel = 'Current Semester',
@@ -70,6 +74,7 @@ export function WeeklyTimetableGrid({
   periods: TimetablePeriod[];
   studentPasses?: OdPass[];
   facultyNotifications?: FacultyOdNotification[];
+  facultyApprovedOds?: FacultyTimetableApprovedOd[];
   staffApprovedOds?: OdApplication[];
   initialViewLayout?: 'weekly' | 'daily';
   semesterLabel?: string;
@@ -118,6 +123,33 @@ export function WeeklyTimetableGrid({
 
   const getStaffMatches = (period: TimetablePeriod, dateISO: string): StaffPeriodStudent[] => {
     if (mode === 'faculty') {
+      if (facultyApprovedOds) {
+        const seen = new Set<string>();
+        return facultyApprovedOds
+          .filter((item) => {
+            if (item.class_timetable_id !== period.id) return false;
+            if (item.od_start_date > dateISO || item.od_end_date < dateISO) return false;
+            if (!overlapsInterval(item.od_start_time, item.od_end_time, period.start_time, period.end_time)) {
+              return false;
+            }
+            if (seen.has(item.student_id)) return false;
+            seen.add(item.student_id);
+            return true;
+          })
+          .map((item) => ({
+            id: `${item.od_record_id}-${item.student_id}`,
+            student_name: item.student_name ?? 'Student',
+            roll_no: item.roll_no ?? '-',
+            class_name: item.class_name ?? period.class_name ?? '-',
+            event_or_reason: item.event_or_reason ?? 'Approved On-Duty',
+            pass_id: item.pass_id ?? '-',
+            start_time: item.od_start_time,
+            end_time: item.od_end_time,
+            od_start_date: item.od_start_date,
+            od_end_date: item.od_end_date,
+            status_label: 'Approved',
+          }));
+      }
       const seen = new Set<string>();
       return facultyNotifications
         .filter((n) => {
@@ -139,6 +171,8 @@ export function WeeklyTimetableGrid({
           pass_id: n.pass_code ?? '-',
           start_time: n.pass_start_time || n.overlap_start,
           end_time: n.pass_end_time || n.overlap_end,
+          od_start_date: n.pass_start_date || n.od_date,
+          od_end_date: n.pass_end_date || n.od_date,
           status_label: 'Approved',
         }));
     }
@@ -604,20 +638,30 @@ export function WeeklyTimetableGrid({
                   </p>
                 ) : (
                   <div className="space-y-2">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-primary-container">
+                      Approved OD Students ({filteredStudents.length})
+                    </p>
                     {filteredStudents.map((s) => (
                       <div
                         key={s.id}
                         className="rounded-xl border border-border-subtle bg-surface-container-low p-3 flex flex-wrap items-center justify-between gap-2"
                       >
-                        <div>
+                        <div className="min-w-0 space-y-0.5">
                           <p className="font-bold text-text-primary">
                             {s.student_name}{' '}
                             <span className="font-mono text-primary-container">({s.roll_no})</span>
                           </p>
-                          <p className="text-text-muted">{s.event_or_reason}</p>
                           <p className="text-[11px] text-text-muted">
-                            Pass: <strong>{s.pass_id}</strong> • Window: {formatTime12h(s.start_time)} –{' '}
-                            {formatTime12h(s.end_time)}
+                            Section: <strong>{s.class_name}</strong> • Event: {s.event_or_reason}
+                          </p>
+                          <p className="text-[11px] text-text-muted">
+                            Pass: <strong>{s.pass_id}</strong> • Duration:{' '}
+                            {s.od_start_date && s.od_end_date && s.od_start_date !== s.od_end_date
+                              ? `${s.od_start_date} to ${s.od_end_date}, `
+                              : s.od_start_date
+                                ? `${s.od_start_date}, `
+                                : ''}
+                            {formatTime12h(s.start_time)} – {formatTime12h(s.end_time)}
                           </p>
                         </div>
                         {s.pass_id && s.pass_id !== '-' && (
@@ -625,9 +669,9 @@ export function WeeklyTimetableGrid({
                             href={buildVerificationUrl(s.pass_id)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="rounded-lg bg-[#681B91] text-white px-3 py-1.5 font-bold"
+                            className="rounded-lg bg-[#681B91] text-white px-3 py-1.5 font-bold shrink-0"
                           >
-                            Verify Pass
+                            View Pass
                           </a>
                         )}
                       </div>

@@ -3,17 +3,17 @@ import { cn } from '@/lib/utils';
 export type RECLogoVariant = 'login' | 'header' | 'sidebar' | 'mobile' | 'pass' | 'compact';
 
 const variantSizes: Record<RECLogoVariant, string> = {
-  login: 'h-14 w-auto',
-  header: 'h-9 w-auto',
-  sidebar: 'h-8 w-auto',
-  mobile: 'h-7 w-auto',
+  login: 'h-16 w-16',
+  header: 'h-9 w-9',
+  sidebar: 'h-9 w-9',
+  mobile: 'h-8 w-8',
   pass: 'h-10 w-auto',
-  compact: 'h-8 w-8 object-contain',
+  compact: 'h-8 w-8',
 };
 
 /**
- * Adaptive institutional REC logo using the transparent-background PNG.
- * Adapts cleanly to light and dark surfaces without a white rectangular box.
+ * Adaptive PassProof application logo (transparent squircle purple-and-gold mark).
+ * Institutional OD pass exports/cards (`variant="pass"`) preserve the official college logo.
  */
 export function RECLogo({
   variant = 'login',
@@ -24,7 +24,7 @@ export function RECLogo({
   onDarkSurface?: boolean;
   className?: string;
 }) {
-  const src = variant === 'compact' ? '/icons/icon-192.png' : '/branding/rec-logo.png';
+  const src = variant === 'pass' ? '/branding/rec-logo.png' : '/branding/app-logo.png';
   return (
     <img
       src={src}
@@ -32,7 +32,6 @@ export function RECLogo({
       className={cn(
         'object-contain select-none transition-all',
         variantSizes[variant],
-        variant === 'compact' && 'rounded-lg',
         onDarkSurface && 'brightness-110 contrast-105 drop-shadow-[0_2px_6px_rgba(255,255,255,0.28)]',
         className,
       )}

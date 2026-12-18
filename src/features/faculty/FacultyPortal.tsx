@@ -46,9 +46,11 @@ import { WeeklyTimetableGrid } from '@/components/shared/WeeklyTimetableGrid';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
 import {
   fetchFacultyOdNotifications,
+  fetchFacultyTimetableApprovedOds,
   fetchTimetablePeriods,
 } from '@/services/passproofService';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
+import { buildVerificationUrl } from '@/utils/pdfPass';
 import { extractErrorMessage, formatTime12h, getISTParts, toMinutes } from '@/lib/utils';
 
 function useFacultyProfile(userId?: string) {
@@ -87,22 +89,28 @@ export function FacultyDashboard() {
     queryFn: fetchFacultyOdNotifications,
   });
 
+  const approvedOdsQuery = useQuery({
+    queryKey: ['faculty-timetable-approved-ods', facultyId],
+    enabled: Boolean(facultyId && isSupabaseConfigured),
+    queryFn: () => fetchFacultyTimetableApprovedOds(facultyId!),
+  });
+
   const todayPeriods = (ttQuery.data ?? []).filter((p) => p.day_of_week === dayOfWeek);
   const currentPeriod = todayPeriods.find(
     (p) => nowMinutes >= toMinutes(p.start_time) && nowMinutes <= toMinutes(p.end_time),
   );
-  const todayNotifs = (notifsQuery.data ?? []).filter(
-    (n) => n.od_date === todayIST && n.is_valid && !n.pass_is_revoked,
+  const todayApprovedOds = (approvedOdsQuery.data ?? []).filter(
+    (o) => o.od_start_date <= todayIST && o.od_end_date >= todayIST,
   );
   const unreadNotifs = (notifsQuery.data ?? []).filter((n) => !n.is_viewed && n.is_valid);
-  const uniqueStudentsOnOdToday = new Set(todayNotifs.map((n) => n.student_id)).size;
+  const uniqueStudentsOnOdToday = new Set(todayApprovedOds.map((o) => o.student_id)).size;
 
-  // Accurate per-period unique student count (NEVER copies total OD count across periods!)
-  const countStudentsForPeriod = (periodNum: number, classId: string) =>
+  // Accurate per-period unique student count from HOD-approved, non-revoked timetable overlap
+  const countStudentsForPeriod = (periodId: string) =>
     new Set(
-      todayNotifs
-        .filter((n) => n.period_number === periodNum && n.class_id === classId)
-        .map((n) => n.student_id),
+      todayApprovedOds
+        .filter((o) => o.class_timetable_id === periodId)
+        .map((o) => o.student_id),
     ).size;
 
   return (
@@ -212,7 +220,7 @@ export function FacultyDashboard() {
                 const isCur =
                   nowMinutes >= toMinutes(period.start_time) &&
                   nowMinutes <= toMinutes(period.end_time);
-                const odCnt = countStudentsForPeriod(period.period_number, period.class_id);
+                const odCnt = countStudentsForPeriod(period.id);
                 return (
                   <TimetablePeriodCard
                     key={period.id}
@@ -248,6 +256,7 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
   const { dateStr: todayIST, dayOfWeek, timeStr } = getISTParts();
   const nowMinutes = toMinutes(timeStr);
   const [selectedPeriod, setSelectedPeriod] = useState<{
+    id: string;
     period_number: number;
     class_id: string;
     subject_code?: string;
@@ -268,6 +277,12 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
     queryFn: fetchFacultyOdNotifications,
   });
 
+  const approvedOdsQuery = useQuery({
+    queryKey: ['faculty-timetable-approved-ods', facQuery.data?.id],
+    enabled: Boolean(facQuery.data?.id && isSupabaseConfigured),
+    queryFn: () => fetchFacultyTimetableApprovedOds(facQuery.data!.id),
+  });
+
   const todayPeriods = useMemo(
     () =>
       (ttQuery.data ?? [])
@@ -276,22 +291,24 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
     [ttQuery.data, dayOfWeek],
   );
 
-  const todayNotifs = useMemo(
+  const todayApprovedOds = useMemo(
     () =>
-      (notifsQuery.data ?? []).filter(
-        (n) => n.od_date === todayIST && n.is_valid && !n.pass_is_revoked,
+      (approvedOdsQuery.data ?? []).filter(
+        (o) => o.od_start_date <= todayIST && o.od_end_date >= todayIST,
       ),
-    [notifsQuery.data, todayIST],
+    [approvedOdsQuery.data, todayIST],
   );
 
-  const selectedPeriodNotifs = useMemo(() => {
+  const selectedPeriodApprovedOds = useMemo(() => {
     if (!selectedPeriod) return [];
-    return todayNotifs.filter(
-      (n) =>
-        n.period_number === selectedPeriod.period_number &&
-        n.class_id === selectedPeriod.class_id,
-    );
-  }, [todayNotifs, selectedPeriod]);
+    const seen = new Set<string>();
+    return todayApprovedOds.filter((o) => {
+      if (o.class_timetable_id !== selectedPeriod.id) return false;
+      if (seen.has(o.student_id)) return false;
+      seen.add(o.student_id);
+      return true;
+    });
+  }, [todayApprovedOds, selectedPeriod]);
 
   if (mode === 'today') {
     return (
@@ -331,9 +348,9 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
                   nowMinutes >= toMinutes(period.start_time) &&
                   nowMinutes <= toMinutes(period.end_time);
                 const odCnt = new Set(
-                  todayNotifs
-                    .filter((n) => n.period_number === period.period_number && n.class_id === period.class_id)
-                    .map((n) => n.student_id),
+                  todayApprovedOds
+                    .filter((o) => o.class_timetable_id === period.id)
+                    .map((o) => o.student_id),
                 ).size;
                 return (
                   <TimetablePeriodCard
@@ -343,6 +360,7 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
                     odCount={odCnt}
                     onViewOdList={() =>
                       setSelectedPeriod({
+                        id: period.id,
                         period_number: period.period_number,
                         class_id: period.class_id,
                         subject_code: period.subject_code,
@@ -367,24 +385,46 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
                   Students with valid HOD-approved OD overlapping this period on {todayIST}.
                 </DialogDescription>
               </DialogHeader>
-              {selectedPeriodNotifs.length === 0 ? (
+              {selectedPeriodApprovedOds.length === 0 ? (
                 <p className="text-sm text-text-muted py-4">No students on approved OD for this period today.</p>
               ) : (
                 <div className="space-y-2 max-h-80 overflow-y-auto">
-                  {selectedPeriodNotifs.map((n) => (
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-primary-container">
+                    Approved OD Students ({selectedPeriodApprovedOds.length})
+                  </p>
+                  {selectedPeriodApprovedOds.map((o) => (
                     <div
-                      key={n.id}
-                      className="rounded-lg border border-border-subtle bg-surface-container-low p-3 text-xs space-y-1"
+                      key={`${o.od_record_id}-${o.student_id}`}
+                      className="rounded-lg border border-border-subtle bg-surface-container-low p-3 text-xs flex flex-wrap items-center justify-between gap-2"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-text-primary">
-                          {n.student_name} ({n.roll_no})
-                        </span>
-                        <Badge variant="approved">{n.pass_code || 'Approved'}</Badge>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-text-primary">
+                            {o.student_name} ({o.roll_no})
+                          </span>
+                          <Badge variant="approved">{o.pass_id || 'Approved'}</Badge>
+                        </div>
+                        <p className="text-text-muted">
+                          Section: <strong>{o.class_name}</strong> • Event: {o.event_or_reason}
+                        </p>
+                        <p className="text-text-muted">
+                          OD Duration:{' '}
+                          {o.od_start_date !== o.od_end_date
+                            ? `${o.od_start_date} to ${o.od_end_date}, `
+                            : `${o.od_start_date}, `}
+                          {formatTime12h(o.od_start_time)} – {formatTime12h(o.od_end_time)}
+                        </p>
                       </div>
-                      <p className="text-text-muted">
-                        Overlap: {formatTime12h(n.overlap_start)} – {formatTime12h(n.overlap_end)}
-                      </p>
+                      {o.pass_id && (
+                        <a
+                          href={buildVerificationUrl(o.pass_id)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg bg-[#681B91] text-white px-3 py-1.5 font-bold shrink-0"
+                        >
+                          View Pass
+                        </a>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -410,6 +450,7 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
             initialViewLayout="weekly"
             periods={ttQuery.data ?? []}
             facultyNotifications={notifsQuery.data ?? []}
+            facultyApprovedOds={approvedOdsQuery.data ?? []}
             facultyNameOverride={facQuery.data?.full_name || user?.full_name}
           />
         )}

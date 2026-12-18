@@ -31,7 +31,7 @@ registerRoute(
     request.destination === 'font' ||
     request.destination === 'image',
   new StaleWhileRevalidate({
-    cacheName: 'passproof-static-assets-v2',
+    cacheName: 'passproof-static-assets-v4',
   }),
 );
 
