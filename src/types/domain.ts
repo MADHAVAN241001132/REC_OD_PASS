@@ -306,6 +306,16 @@ export interface OdApplication {
   created_at: string;
   pass?: OdPass | null;
   attachments?: OdAttachment[];
+  approvals?: Array<{
+    id: string;
+    actor_id: string;
+    actor_name?: string | null;
+    actor_role: string;
+    previous_status: string;
+    new_status: string;
+    remarks?: string | null;
+    created_at: string;
+  }>;
   proof_viewed_by_me?: boolean;
 }
 

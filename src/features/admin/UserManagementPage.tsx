@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
@@ -39,7 +39,7 @@ import {
   fetchSemesters,
 } from '@/services/passproofService';
 import { DEFAULT_CLASS_SECTIONS, ROLE_LABELS } from '@/lib/constants';
-import { extractErrorMessage } from '@/lib/utils';
+import { extractErrorMessage, mapLegacyRole } from '@/lib/utils';
 import type { AppRole } from '@/types/domain';
 
 const createUserSchema = z
@@ -102,6 +102,8 @@ export function UserManagementPage() {
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 24;
   const [modalOpen, setModalOpen] = useState(searchParams.get('action') === 'create');
   const [createdTempInfo, setCreatedTempInfo] = useState<{ email: string; tempPw?: string } | null>(null);
 
@@ -109,16 +111,38 @@ export function UserManagementPage() {
     queryKey: ['admin-users'],
     enabled: isSupabaseConfigured,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('id, full_name, email, is_active, must_change_password, created_at, user_roles(role)')
-        .order('created_at', { ascending: false });
+      const [{ data, error }, { data: stuIds }, { data: facIds }] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('id, full_name, email, is_active, must_change_password, created_at, user_roles(role, is_active, is_primary)')
+          .order('created_at', { ascending: false }),
+        supabase.from('students').select('user_id, roll_no'),
+        supabase.from('faculty').select('user_id, staff_id'),
+      ]);
       if (error) throw error;
+
+      const codeByUser = new Map<string, string>();
+      for (const s of stuIds ?? []) {
+        if (s.user_id && s.roll_no) codeByUser.set(s.user_id, s.roll_no);
+      }
+      for (const f of facIds ?? []) {
+        if (f.user_id && f.staff_id) codeByUser.set(f.user_id, f.staff_id);
+      }
+
       return (data ?? []).map((p) => {
-        const roles = (p as { user_roles?: Array<{ role: AppRole }> }).user_roles ?? [];
+        const rawRoles =
+          (p as { user_roles?: Array<{ role: string; is_active?: boolean; is_primary?: boolean }> })
+            .user_roles ?? [];
+        const activeRoles = rawRoles
+          .filter((r) => r.is_active !== false)
+          .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)))
+          .map((r) => mapLegacyRole(r.role) as AppRole);
+        const uniqueRoles = Array.from(new Set(activeRoles));
         return {
           ...p,
-          role: (roles[0]?.role ?? 'student') as AppRole,
+          role: (uniqueRoles[0] ?? 'student') as AppRole,
+          roles: uniqueRoles.length > 0 ? uniqueRoles : (['student'] as AppRole[]),
+          identifierCode: codeByUser.get(p.id) ?? '',
         };
       });
     },
@@ -193,16 +217,37 @@ export function UserManagementPage() {
     }
   };
 
-  const filtered = (usersQuery.data ?? []).filter((u) => {
-    if (roleFilter && u.role !== roleFilter) return false;
-    if (statusFilter === 'active' && !u.is_active) return false;
-    if (statusFilter === 'inactive' && u.is_active) return false;
+  const filtered = useMemo(() => {
     const q = filters.search.trim().toLowerCase();
-    if (q && !u.full_name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) {
-      return false;
-    }
-    return true;
-  });
+    return (usersQuery.data ?? []).filter((u) => {
+      if (roleFilter && !u.roles.includes(roleFilter as AppRole)) return false;
+      if (statusFilter === 'active' && !u.is_active) return false;
+      if (statusFilter === 'inactive' && u.is_active) return false;
+      if (q) {
+        const hay = [
+          u.full_name,
+          u.email,
+          u.identifierCode,
+          ...u.roles.map((r) => `${r} ${ROLE_LABELS[r] ?? ''}`),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [usersQuery.data, roleFilter, statusFilter, filters.search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [roleFilter, statusFilter, filters.search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pagedUsers = useMemo(
+    () => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [filtered, page],
+  );
 
   return (
     <AppShell
@@ -227,17 +272,22 @@ export function UserManagementPage() {
         </div>
         <AdvancedFilters
           value={filters}
-          onChange={setFilters}
+          onChange={(next) => {
+            setFilters(next);
+            if (!next.search && !next.department && !next.odType && next.statuses.length === 0) {
+              // Resetting from AdvancedFilters Clear All also clears role/status if user cleared everything
+            }
+          }}
           matchingCount={filtered.length}
           showDepartment={false}
           showStatus={false}
           showAcademicFilters={false}
           showOdFields={false}
-          placeholder="Search by name or email..."
+          placeholder="Search by name, email, register no, or Staff ID..."
           extraContent={
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
               <SearchableSelect
-                label="Role"
+                label="Role (Includes Secondary Roles)"
                 value={roleFilter}
                 onChange={setRoleFilter}
                 options={[
@@ -259,6 +309,21 @@ export function UserManagementPage() {
                   { value: 'inactive', label: 'Deactivated' },
                 ]}
               />
+              {(roleFilter || statusFilter !== 'all' || filters.search) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setRoleFilter('');
+                    setStatusFilter('all');
+                    setFilters(EMPTY_FILTERS);
+                  }}
+                  className="h-11"
+                >
+                  Clear Role &amp; Status Filters
+                </Button>
+              )}
             </div>
           }
         />
@@ -279,7 +344,7 @@ export function UserManagementPage() {
           />
         ) : viewMode === 'card' ? (
           <ResponsiveCardGrid variant="detail">
-            {filtered.map((u) => (
+            {pagedUsers.map((u) => (
               <div
                 key={u.id}
                 className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-col justify-between gap-3"
@@ -291,6 +356,11 @@ export function UserManagementPage() {
                     </div>
                     <div className="min-w-0">
                       <h4 className="text-sm font-bold text-text-primary truncate">{u.full_name}</h4>
+                      {u.identifierCode && (
+                        <p className="font-mono text-[11px] font-bold text-primary-container">
+                          {u.identifierCode}
+                        </p>
+                      )}
                       <p className="text-xs text-text-muted truncate">{u.email}</p>
                     </div>
                   </div>
@@ -299,8 +369,14 @@ export function UserManagementPage() {
                   </Badge>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-surface-container">
-                  <Badge variant="lavender">{ROLE_LABELS[u.role]}</Badge>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-surface-container flex-wrap">
+                  <div className="flex flex-wrap gap-1">
+                    {u.roles.map((r) => (
+                      <Badge key={r} variant="lavender">
+                        {ROLE_LABELS[r]}
+                      </Badge>
+                    ))}
+                  </div>
                   <Button
                     size="sm"
                     variant={u.is_active ? 'destructive' : 'outline'}
@@ -335,12 +411,25 @@ export function UserManagementPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-container">
-                {filtered.map((u) => (
+                {pagedUsers.map((u) => (
                   <tr key={u.id}>
-                    <td className="p-3.5 font-semibold">{u.full_name}</td>
+                    <td className="p-3.5 font-semibold">
+                      {u.full_name}
+                      {u.identifierCode && (
+                        <span className="block font-mono text-[11px] text-primary-container">
+                          {u.identifierCode}
+                        </span>
+                      )}
+                    </td>
                     <td className="p-3.5 text-text-muted">{u.email}</td>
                     <td className="p-3.5">
-                      <Badge variant="lavender">{ROLE_LABELS[u.role]}</Badge>
+                      <div className="flex flex-wrap gap-1">
+                        {u.roles.map((r) => (
+                          <Badge key={r} variant="lavender">
+                            {ROLE_LABELS[r]}
+                          </Badge>
+                        ))}
+                      </div>
                     </td>
                     <td className="p-3.5">
                       <Badge variant={u.is_active ? 'approved' : 'rejected'}>
@@ -360,6 +449,39 @@ export function UserManagementPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {filtered.length > PAGE_SIZE && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-white px-4 py-3 text-xs">
+            <span className="text-text-muted">
+              Showing <strong>{(page - 1) * PAGE_SIZE + 1}</strong>–
+              <strong>{Math.min(page * PAGE_SIZE, filtered.length)}</strong> of{' '}
+              <strong>{filtered.length}</strong> accounts
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </Button>
+              <span className="font-semibold text-primary">
+                Page {page} of {totalPages}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next
+              </Button>
+            </div>
           </div>
         )}
       </div>

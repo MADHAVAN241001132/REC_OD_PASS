@@ -25,8 +25,57 @@ import { ReviewerTimeline } from '@/components/shared/ReviewerTimeline';
 import { computePassValidity } from '@/utils/passValidity';
 import { buildVerificationUrl } from '@/utils/pdfPass';
 import { processTransparentSignature } from '@/utils/signatureImage';
-import { formatDateReadable, formatTime12h, cn } from '@/lib/utils';
-import type { OdApplication, OdPass, TimetablePeriod } from '@/types/domain';
+import { ROLE_LABELS } from '@/lib/constants';
+import { formatDateReadable, formatDateTimeIST, formatTime12h, mapLegacyRole, cn } from '@/lib/utils';
+import type { AppRole, OdApplication, OdPass, TimetablePeriod } from '@/types/domain';
+
+function ApprovalForwardingHistory({ od }: { od: OdApplication }) {
+  const stages = od.approvals ?? [];
+  if (stages.length === 0) return null;
+
+  const formatAction = (newStatus: string, roleKey: string) => {
+    if (newStatus === 'pending_mentor') return 'Accepted & Forwarded to Mentor';
+    if (newStatus === 'pending_ahod') return 'Accepted & Forwarded to AHOD';
+    if (newStatus === 'pending_hod') return 'Accepted & Forwarded to HOD';
+    if (newStatus === 'hod_approved') return 'Approved & Digitally Signed';
+    if (newStatus === 'rejected') return 'Rejected';
+    if (newStatus === 'revoked') return 'Revoked';
+    return roleKey === 'event_head' ? 'Verified & Forwarded' : 'Accepted & Forwarded';
+  };
+
+  return (
+    <div className="rounded-lg border border-[#E7B4FF]/70 bg-[#FBF7FE] p-2.5 space-y-1.5 text-[11px]">
+      <p className="font-extrabold uppercase tracking-wider text-[#681B91]">
+        Acceptance &amp; Forwarding History
+      </p>
+      <div className="space-y-1">
+        {stages.map((st) => {
+          const roleLabel = ROLE_LABELS[mapLegacyRole(st.actor_role) as AppRole] || st.actor_role;
+          return (
+            <div
+              key={st.id}
+              className="flex flex-wrap items-center justify-between gap-1.5 rounded bg-white/80 px-2 py-1 border border-border-subtle"
+            >
+              <div className="min-w-0">
+                <span className="font-bold text-text-primary">{st.actor_name || roleLabel}</span>{' '}
+                <span className="text-[#681B91] font-semibold">({roleLabel})</span>
+                <span className="text-text-muted"> • {formatAction(st.new_status, st.actor_role)}</span>
+                {st.remarks && (
+                  <span className="block text-[10px] text-text-muted italic">
+                    Remarks: {st.remarks}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] text-text-muted shrink-0">
+                {formatDateTimeIST(st.created_at)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function ODApplicationCard({
   od,
@@ -89,6 +138,8 @@ export function ODApplicationCard({
           {od.rejection_reason}
         </div>
       )}
+
+      <ApprovalForwardingHistory od={od} />
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-surface-container">
         <div className="flex items-center gap-1.5">
@@ -225,6 +276,9 @@ export function ApprovalRequestCard({
             </span>
           </div>
         </div>
+
+        {/* Previous Acceptance & Forwarding History for current reviewer */}
+        <ApprovalForwardingHistory od={od} />
 
         {/* Mandatory Proof Review & HOD Signature Indicators */}
         <div className={cn('grid gap-2 text-xs', mode === 'hod' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1')}>

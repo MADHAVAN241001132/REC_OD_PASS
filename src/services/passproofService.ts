@@ -191,7 +191,8 @@ export async function fetchOdApplications(options?: {
       departments(name),
       classes(display_name),
       od_passes(*, hod_signatures(storage_path)),
-      od_attachments(*)
+      od_attachments(*),
+      od_approvals(id, actor_id, actor_role, previous_status, new_status, remarks, created_at, profiles(full_name))
     `)
     .order('created_at', { ascending: false });
 
@@ -256,6 +257,20 @@ export async function fetchOdApplications(options?: {
           }
         : null,
       attachments: (r.od_attachments as OdApplication['attachments']) ?? [],
+      approvals: Array.isArray(r.od_approvals)
+        ? (r.od_approvals as Array<Record<string, unknown>>)
+            .map((a) => ({
+              id: String(a.id),
+              actor_id: String(a.actor_id),
+              actor_name: ((a.profiles as { full_name?: string } | null)?.full_name) ?? null,
+              actor_role: String(a.actor_role),
+              previous_status: String(a.previous_status),
+              new_status: String(a.new_status),
+              remarks: a.remarks ? String(a.remarks) : null,
+              created_at: String(a.created_at),
+            }))
+            .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        : [],
     };
   });
 }
