@@ -18,6 +18,7 @@ interface SettingsFormState {
   hod_require_proof_view: boolean;
   institutional_timezone: string;
   max_reapply_attempts: number;
+  hod_revocation_limit_hours: number;
   temp_password_policy: string;
 }
 
@@ -28,6 +29,7 @@ const DEFAULT_FORM: SettingsFormState = {
   hod_require_proof_view: true,
   institutional_timezone: 'Asia/Kolkata',
   max_reapply_attempts: 2,
+  hod_revocation_limit_hours: 24,
   temp_password_policy: 'Rec@2026',
 };
 
@@ -92,6 +94,7 @@ export function SystemSettingsPage() {
       hod_require_proof_view: true,
       institutional_timezone: String(map.get('institutional_timezone') ?? 'Asia/Kolkata').replace(/"/g, ''),
       max_reapply_attempts: Number(map.get('max_reapply_attempts') ?? 2),
+      hod_revocation_limit_hours: Number(map.get('hod_revocation_limit_hours') ?? 24),
       temp_password_policy: String(map.get('temp_password_policy') ?? 'Rec@2026').replace(/"/g, ''),
     };
     setForm(loaded);
@@ -116,6 +119,7 @@ export function SystemSettingsPage() {
           hod_require_proof_view: true,
           institutional_timezone: form.institutional_timezone,
           max_reapply_attempts: form.max_reapply_attempts,
+          hod_revocation_limit_hours: form.hod_revocation_limit_hours,
           temp_password_policy: form.temp_password_policy,
         },
       });
@@ -249,6 +253,26 @@ export function SystemSettingsPage() {
                   />
                   <p className="text-[11px] text-text-muted">
                     Number of times a student may reapply after rejection (0–10).
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border-subtle bg-surface-container-low p-4 space-y-1.5">
+                  <Label htmlFor="hod-revocation-limit">HOD Revocation Time Limit (Hours)</Label>
+                  <Input
+                    id="hod-revocation-limit"
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={form.hod_revocation_limit_hours}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        hod_revocation_limit_hours: Math.max(1, Number(e.target.value) || 24),
+                      }))
+                    }
+                  />
+                  <p className="text-[11px] text-text-muted">
+                    Hours after HOD final approval during which only HOD may revoke an approved OD pass (default: 24 hours).
                   </p>
                 </div>
               </div>

@@ -50,7 +50,23 @@ export function StudentEventsPage() {
         .neq('status', 'draft')
         .order('start_date', { ascending: true });
       if (error) throw error;
-      return data ?? [];
+      const list = data ?? [];
+      const posterEntries = await Promise.all(
+        list
+          .filter((ev) => Boolean(ev.poster_path))
+          .map(async (ev) => {
+            const { data: signed } = await supabase.storage
+              .from('event-posters')
+              .createSignedUrl(ev.poster_path as string, 1800)
+              .catch(() => ({ data: null }));
+            return [ev.id as string, signed?.signedUrl ?? null] as const;
+          }),
+      );
+      const posterMap = new Map(posterEntries);
+      return list.map((ev) => ({
+        ...ev,
+        poster_signed_url: posterMap.get(ev.id as string) ?? null,
+      }));
     },
   });
 
@@ -136,8 +152,30 @@ export function StudentEventsPage() {
               return (
                 <div
                   key={ev.id}
-                  className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-col justify-between gap-3"
+                  className="rounded-xl border border-border-subtle bg-surface-white overflow-hidden shadow-rec-card flex flex-col justify-between"
                 >
+                  {/* Event Poster Thumbnail */}
+                  {ev.poster_signed_url ? (
+                    <button
+                      type="button"
+                      onClick={() => setPosterModal({ title: ev.event_name, url: ev.poster_signed_url! })}
+                      className="group relative w-full bg-[#FBF7FE] border-b border-border-subtle overflow-hidden focus:outline-none"
+                      aria-label={`View full poster for ${ev.event_name}`}
+                    >
+                      <img
+                        src={ev.poster_signed_url}
+                        alt={`${ev.event_name} poster`}
+                        className="w-full h-44 object-contain mx-auto transition-transform duration-200 group-hover:scale-[1.02]"
+                      />
+                      <span className="absolute bottom-2 right-2 rounded-full bg-[#4C0070]/85 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                        Tap to zoom
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="h-1.5 bg-gradient-to-r from-[#681B91] via-[#E9B949] to-[#4C0070]" />
+                  )}
+
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -194,10 +232,18 @@ export function StudentEventsPage() {
                         {ev.registration_deadline_time ? formatTime12h(ev.registration_deadline_time) : ''}
                       </p>
                     )}
+                    {addedByEventHead && (
+                      <div className="rounded-lg border border-[#FFE082] bg-[#FFF8E1] p-2.5 text-[11px] font-semibold text-[#795900] flex items-start gap-2">
+                        <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          You have been registered for this event by the Event Head. Your attendance is mandatory.
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-2 border-t border-surface-container flex flex-wrap items-center justify-between gap-2">
-                    {ev.poster_path && (
+                    {ev.poster_path && !ev.poster_signed_url && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -245,6 +291,7 @@ export function StudentEventsPage() {
                             : 'Registration Closed'}
                       </Button>
                     )}
+                  </div>
                   </div>
                 </div>
               );

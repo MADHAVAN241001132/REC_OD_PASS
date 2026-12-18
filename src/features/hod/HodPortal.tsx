@@ -595,6 +595,21 @@ export function HodApprovedAndRevokedPage({
   const [revokeReason, setRevokeReason] = useState('');
   const [revoking, setRevoking] = useState(false);
 
+  const revLimitQuery = useQuery({
+    queryKey: ['hod-revocation-limit'],
+    enabled: mode === 'approved' && isSupabaseConfigured,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('system_settings')
+        .select('value')
+        .eq('key', 'hod_revocation_limit_hours')
+        .maybeSingle();
+      const raw = data?.value;
+      return typeof raw === 'number' ? raw : Number(String(raw ?? '24').replace(/"/g, '')) || 24;
+    },
+  });
+  const revLimitHours = revLimitQuery.data ?? 24;
+
   const odQuery = useQuery({
     queryKey: ['hod-records', mode, hodDeptId],
     enabled: isSupabaseConfigured,
@@ -664,18 +679,29 @@ export function HodApprovedAndRevokedPage({
         <EmptyStateCard title="No records found" description="Records will appear here once processed." />
       ) : mode === 'approved' ? (
         <ResponsiveCardGrid variant="detail">
-          {filteredRecords.map((od) =>
-            od.pass ? (
-              <DigitalPassCard
-                key={od.id}
-                pass={od.pass}
-                onDownloadPdf={() => void generateDigitalPassPdf(od.pass!)}
-                onRevoke={() => setRevokePassTarget(od.pass!)}
-              />
-            ) : (
-              <ODApplicationCard key={od.id} od={od} />
-            ),
-          )}
+          {filteredRecords.map((od) => {
+            if (!od.pass) return <ODApplicationCard key={od.id} od={od} />;
+            const approvedAtMs = od.hod_approved_at ? new Date(od.hod_approved_at).getTime() : null;
+            const deadlineMs = approvedAtMs ? approvedAtMs + revLimitHours * 3600 * 1000 : null;
+            const remainingMs = deadlineMs ? deadlineMs - Date.now() : null;
+            const canRevoke = remainingMs === null || remainingMs > 0;
+            return (
+              <div key={od.id} className="space-y-1.5">
+                <DigitalPassCard
+                  pass={od.pass}
+                  onDownloadPdf={() => void generateDigitalPassPdf(od.pass!)}
+                  onRevoke={canRevoke ? () => setRevokePassTarget(od.pass!) : undefined}
+                />
+                {deadlineMs && (
+                  <p className={`text-[11px] px-1 font-semibold ${canRevoke ? 'text-[#B78103]' : 'text-text-muted'}`}>
+                    {canRevoke
+                      ? `HOD revocation window: ${Math.max(1, Math.ceil((remainingMs ?? 0) / 3600000))}h remaining (until ${new Date(deadlineMs).toLocaleString('en-IN')})`
+                      : `HOD revocation window expired (${revLimitHours}h limit)`}
+                  </p>
+                )}
+              </div>
+            );
+          })}
         </ResponsiveCardGrid>
       ) : (
         <ResponsiveCardGrid variant="detail">

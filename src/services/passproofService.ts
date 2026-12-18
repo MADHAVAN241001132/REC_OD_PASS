@@ -227,6 +227,33 @@ export async function fetchOdApplications(options?: {
     }),
   );
 
+  // Resolve actual staff names & designations across all OD approvals via SECURITY DEFINER RPC
+  const odIds = rows.map((r) => String(r.id)).filter(Boolean);
+  const approvalsByOd = new Map<string, NonNullable<OdApplication['approvals']>>();
+  if (odIds.length > 0) {
+    const { data: histRows } = await supabase.rpc('get_od_approval_history_batch', {
+      p_od_ids: odIds,
+    });
+    if (Array.isArray(histRows)) {
+      for (const h of histRows as Array<Record<string, unknown>>) {
+        const oid = String(h.od_record_id);
+        const arr = approvalsByOd.get(oid) ?? [];
+        arr.push({
+          id: String(h.id),
+          actor_id: String(h.actor_id),
+          actor_name: h.actor_name ? String(h.actor_name) : null,
+          actor_designation: h.actor_designation ? String(h.actor_designation) : null,
+          actor_role: String(h.actor_role),
+          previous_status: String(h.previous_status),
+          new_status: String(h.new_status),
+          remarks: h.remarks ? String(h.remarks) : null,
+          created_at: String(h.created_at),
+        });
+        approvalsByOd.set(oid, arr);
+      }
+    }
+  }
+
   return rows.map((row) => {
     const r = row;
     const st = r.students as { full_name?: string; roll_no?: string; year_of_study?: number } | null;
@@ -257,20 +284,23 @@ export async function fetchOdApplications(options?: {
           }
         : null,
       attachments: (r.od_attachments as OdApplication['attachments']) ?? [],
-      approvals: Array.isArray(r.od_approvals)
-        ? (r.od_approvals as Array<Record<string, unknown>>)
-            .map((a) => ({
-              id: String(a.id),
-              actor_id: String(a.actor_id),
-              actor_name: ((a.profiles as { full_name?: string } | null)?.full_name) ?? null,
-              actor_role: String(a.actor_role),
-              previous_status: String(a.previous_status),
-              new_status: String(a.new_status),
-              remarks: a.remarks ? String(a.remarks) : null,
-              created_at: String(a.created_at),
-            }))
-            .sort((a, b) => a.created_at.localeCompare(b.created_at))
-        : [],
+      approvals:
+        approvalsByOd.get(String(r.id)) ??
+        (Array.isArray(r.od_approvals)
+          ? (r.od_approvals as Array<Record<string, unknown>>)
+              .map((a) => ({
+                id: String(a.id),
+                actor_id: String(a.actor_id),
+                actor_name: ((a.profiles as { full_name?: string } | null)?.full_name) ?? null,
+                actor_designation: null,
+                actor_role: String(a.actor_role),
+                previous_status: String(a.previous_status),
+                new_status: String(a.new_status),
+                remarks: a.remarks ? String(a.remarks) : null,
+                created_at: String(a.created_at),
+              }))
+              .sort((a, b) => a.created_at.localeCompare(b.created_at))
+          : []),
     };
   });
 }

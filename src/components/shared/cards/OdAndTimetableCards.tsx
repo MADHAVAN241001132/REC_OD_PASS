@@ -58,7 +58,9 @@ function ApprovalForwardingHistory({ od }: { od: OdApplication }) {
             >
               <div className="min-w-0">
                 <span className="font-bold text-text-primary">{st.actor_name || roleLabel}</span>{' '}
-                <span className="text-[#681B91] font-semibold">({roleLabel})</span>
+                <span className="text-[#681B91] font-semibold">
+                  ({roleLabel}{st.actor_designation ? ` • ${st.actor_designation}` : ''})
+                </span>
                 <span className="text-text-muted"> • {formatAction(st.new_status, st.actor_role)}</span>
                 {st.remarks && (
                   <span className="block text-[10px] text-text-muted italic">

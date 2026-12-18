@@ -23,13 +23,9 @@ import { AppShell } from '@/layouts/AppShell';
 import {
   CardSkeleton,
   ErrorStateCard,
-  ReportCard,
-  ResponsiveCardGrid,
 } from '@/components/shared/cards';
 import { fetchOdApplications } from '@/services/passproofService';
 import { isSupabaseConfigured } from '@/integrations/supabase/client';
-import { exportRecordsToCsv, exportRecordsToExcel } from '@/utils/spreadsheet';
-import { generateOdReportPdf } from '@/utils/pdfPass';
 import { extractErrorMessage } from '@/lib/utils';
 
 const CHART_COLORS = ['#681B91', '#E9B949', '#1E7E34', '#D32F2F', '#4C0070'];
@@ -192,110 +188,8 @@ export function HodAnalyticsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/
   );
 }
 
+import { RoleReportsPage } from '@/features/reports/RoleReportsPage';
+
 export function HodReportsPage({ basePath = '/hod' }: { basePath?: '/hod' | '/admin' }) {
-  const { user } = useAuth();
-  const hodRole = user?.roles.find((r) => r.role === 'hod');
-  const hodDeptId = hodRole?.department_id ?? null;
-  const hodDeptName = hodRole?.department_name ?? undefined;
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
-  const odQuery = useQuery({
-    queryKey: ['reports-ods', basePath, hodDeptId],
-    enabled: isSupabaseConfigured,
-    queryFn: () => fetchOdApplications(),
-  });
-
-  const rows = useMemo(() => {
-    const scoped = (odQuery.data ?? []).filter(
-      (r) => basePath !== '/hod' || !hodDeptId || r.department_id === hodDeptId,
-    );
-    return applyOdFilters(scoped, filters);
-  }, [odQuery.data, filters, basePath, hodDeptId]);
-  const flatRows = rows.map((r) => ({
-    Roll_No: r.roll_no || '-',
-    Student_Name: r.student_name || '-',
-    Department: r.department_name || '-',
-    Type: r.od_type,
-    Event_or_Activity: r.event_or_activity_name,
-    Start_Date: r.start_date,
-    End_Date: r.end_date,
-    Time_Window: `${r.start_time} - ${r.end_time}`,
-    Status: r.status,
-    Pass_ID: r.pass?.pass_id || '-',
-  }));
-
-  const approvedOnly = flatRows.filter((r) => r.Status === 'hod_approved');
-
-  return (
-    <AppShell
-      title="Reports & Official Exports"
-      breadcrumbs={[
-        { label: basePath === '/hod' ? 'HOD' : 'Admin', to: `${basePath}/dashboard` },
-        { label: 'Reports' },
-      ]}
-    >
-      <div className="space-y-4">
-        <AdvancedFilters
-          value={filters}
-          onChange={setFilters}
-          matchingCount={rows.length}
-          showDepartment={basePath === '/admin'}
-          lockedDepartmentName={basePath === '/hod' ? hodDeptName : undefined}
-          showStatus
-          showAcademicFilters
-        />
-      <ResponsiveCardGrid variant="detail">
-        <ReportCard
-          title="Complete OD Applications Dossier"
-          description={`Export all ${flatRows.length} authorized OD records with formula-sanitized Excel, CSV, or signed PDF layout.`}
-          onExportExcel={() => void exportRecordsToExcel('passproof_all_od_report.xlsx', 'All ODs', flatRows)}
-          onExportCsv={() => exportRecordsToCsv('passproof_all_od_report.csv', flatRows)}
-          onExportPdf={() =>
-            generateOdReportPdf(
-              'All OD Applications Report',
-              ['Roll No', 'Student', 'Department', 'Type', 'Activity', 'Dates', 'Status', 'Pass ID'],
-              rows.map((r) => [
-                r.roll_no || '-',
-                r.student_name || '-',
-                r.department_name || '-',
-                r.od_type,
-                r.event_or_activity_name,
-                `${r.start_date}..${r.end_date}`,
-                r.status,
-                r.pass?.pass_id || '-',
-              ]),
-              'passproof_all_od_report.pdf',
-            )
-          }
-        />
-
-        <ReportCard
-          title="HOD Approved Passes Register"
-          description={`Export ${approvedOnly.length} issued digital OD passes for attendance and ERP reconciliation.`}
-          onExportExcel={() =>
-            void exportRecordsToExcel('passproof_approved_passes.xlsx', 'Approved Passes', approvedOnly)
-          }
-          onExportCsv={() => exportRecordsToCsv('passproof_approved_passes.csv', approvedOnly)}
-          onExportPdf={() =>
-            generateOdReportPdf(
-              'HOD Approved OD Passes Register',
-              ['Roll No', 'Student', 'Department', 'Activity', 'Dates', 'Window', 'Pass ID'],
-              rows
-                .filter((r) => r.status === 'hod_approved')
-                .map((r) => [
-                  r.roll_no || '-',
-                  r.student_name || '-',
-                  r.department_name || '-',
-                  r.event_or_activity_name,
-                  `${r.start_date}..${r.end_date}`,
-                  `${r.start_time}-${r.end_time}`,
-                  r.pass?.pass_id || '-',
-                ]),
-              'passproof_approved_passes.pdf',
-            )
-          }
-        />
-      </ResponsiveCardGrid>
-      </div>
-    </AppShell>
-  );
+  return <RoleReportsPage role={basePath === '/admin' ? 'admin' : 'hod'} basePath={basePath} />;
 }

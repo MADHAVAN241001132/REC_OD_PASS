@@ -310,6 +310,7 @@ export interface OdApplication {
     id: string;
     actor_id: string;
     actor_name?: string | null;
+    actor_designation?: string | null;
     actor_role: string;
     previous_status: string;
     new_status: string;

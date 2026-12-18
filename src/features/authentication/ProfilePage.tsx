@@ -84,6 +84,27 @@ export function ProfilePage() {
           mentor: d.authorities?.mentor || 'Unassigned',
           ahod: d.authorities?.ahod || 'Unassigned',
           hod: d.authorities?.hod || 'Unassigned',
+          ciDetails: (d.authorities as Record<string, unknown> | undefined)?.ciDetails as {
+            name?: string; designation?: string; department?: string; email?: string; avatar_url?: string | null;
+          } | null,
+          mentorDetails: (d.authorities as Record<string, unknown> | undefined)?.mentorDetails as {
+            name?: string; designation?: string; department?: string; email?: string; avatar_url?: string | null;
+          } | null,
+          ahodDetails: (d.authorities as Record<string, unknown> | undefined)?.ahodDetails as {
+            name?: string; designation?: string; department?: string; email?: string; avatar_url?: string | null;
+          } | null,
+          hodDetails: (d.authorities as Record<string, unknown> | undefined)?.hodDetails as {
+            name?: string; designation?: string; department?: string; email?: string; avatar_url?: string | null;
+          } | null,
+          eventHeads: ((d.authorities as Record<string, unknown> | undefined)?.eventHeads as Array<{
+            user_id: string;
+            name: string;
+            designation?: string;
+            department?: string;
+            email?: string;
+            avatar_url?: string | null;
+            event_name?: string | null;
+          }>) ?? [],
         },
         subjectFaculty: d.subjectFaculty ?? [],
       };
@@ -383,28 +404,79 @@ export function ProfilePage() {
         {/* Student-Only: My Academic Authorities & My Subject Faculty */}
         {isStudent && studentAcademicQuery.data && (
           <>
-            <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3">
+            <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3 lg:col-span-2">
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-primary-container" />
                 <h3 className="text-sm font-bold text-text-primary">My Academic Authorities</h3>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-lg bg-surface-container-low p-2.5">
-                  <span className="text-[10px] uppercase text-text-muted block">Class Incharge</span>
-                  <span className="font-bold text-text-primary">{studentAcademicQuery.data.authorities.ci}</span>
-                </div>
-                <div className="rounded-lg bg-surface-container-low p-2.5">
-                  <span className="text-[10px] uppercase text-text-muted block">Mentor</span>
-                  <span className="font-bold text-text-primary">{studentAcademicQuery.data.authorities.mentor}</span>
-                </div>
-                <div className="rounded-lg bg-surface-container-low p-2.5">
-                  <span className="text-[10px] uppercase text-text-muted block">AHOD</span>
-                  <span className="font-bold text-text-primary">{studentAcademicQuery.data.authorities.ahod}</span>
-                </div>
-                <div className="rounded-lg bg-surface-container-low p-2.5">
-                  <span className="text-[10px] uppercase text-text-muted block">HOD</span>
-                  <span className="font-bold text-text-primary">{studentAcademicQuery.data.authorities.hod}</span>
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                {[
+                  { roleTitle: 'Class Incharge', fallbackName: studentAcademicQuery.data.authorities.ci, details: studentAcademicQuery.data.authorities.ciDetails },
+                  { roleTitle: 'Mentor', fallbackName: studentAcademicQuery.data.authorities.mentor, details: studentAcademicQuery.data.authorities.mentorDetails },
+                  { roleTitle: 'AHOD', fallbackName: studentAcademicQuery.data.authorities.ahod, details: studentAcademicQuery.data.authorities.ahodDetails },
+                  { roleTitle: 'HOD', fallbackName: studentAcademicQuery.data.authorities.hod, details: studentAcademicQuery.data.authorities.hodDetails },
+                ].map((auth) => {
+                  const displayName = auth.details?.name || auth.fallbackName || 'Unassigned';
+                  return (
+                    <div key={auth.roleTitle} className="rounded-xl border border-border-subtle bg-surface-container-low p-3 space-y-1.5">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-container text-xs font-bold text-white">
+                          {displayName.slice(0, 2).toUpperCase()}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#681B91] block">
+                            {auth.roleTitle}
+                          </span>
+                          <span className="font-bold text-text-primary block truncate">{displayName}</span>
+                        </div>
+                      </div>
+                      {auth.details?.designation && (
+                        <p className="text-[11px] text-text-muted">{auth.details.designation}</p>
+                      )}
+                      {auth.details?.department && (
+                        <p className="text-[11px] text-text-muted truncate">{auth.details.department}</p>
+                      )}
+                      {auth.details?.email && (
+                        <p className="text-[11px] font-mono text-primary-container truncate">{auth.details.email}</p>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {studentAcademicQuery.data.authorities.eventHeads.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-border-subtle bg-surface-container-low p-3 space-y-1 flex flex-col justify-center">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#681B91]">Event Head</span>
+                    <span className="font-semibold text-text-muted">No Event Head currently assigned</span>
+                  </div>
+                ) : (
+                  studentAcademicQuery.data.authorities.eventHeads.map((eh, idx) => (
+                    <div key={`${eh.user_id}-${idx}`} className="rounded-xl border border-[#E7B4FF] bg-[#FBF7FE] p-3 space-y-1.5">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B78103] text-xs font-bold text-white">
+                          {eh.name.slice(0, 2).toUpperCase()}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#B78103] block">
+                            Event Head
+                          </span>
+                          <span className="font-bold text-text-primary block truncate">{eh.name}</span>
+                        </div>
+                      </div>
+                      {eh.event_name && (
+                        <p className="text-[11px] font-semibold text-primary">Event: {eh.event_name}</p>
+                      )}
+                      {eh.designation && (
+                        <p className="text-[11px] text-text-muted">{eh.designation}</p>
+                      )}
+                      {eh.department && (
+                        <p className="text-[11px] text-text-muted truncate">{eh.department}</p>
+                      )}
+                      {eh.email && (
+                        <p className="text-[11px] font-mono text-primary-container truncate">{eh.email}</p>
+                      )}
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 

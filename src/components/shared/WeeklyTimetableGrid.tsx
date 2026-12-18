@@ -413,6 +413,46 @@ export function WeeklyTimetableGrid({
 
       {/* Mobile & Daily Period View */}
       <div className={cn(viewLayout === 'weekly' ? 'md:hidden space-y-3' : 'space-y-3')}>
+        <div className="md:hidden flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-white p-2.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              const prevDay = selectedDay <= 1 ? 6 : selectedDay - 1;
+              if (selectedDay <= 1) setWeekMonday((w) => addDaysISO(w, -7));
+              setSelectedDay(prevDay);
+            }}
+          >
+            <ChevronLeft className="h-4 w-4" />
+            Previous Day
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setWeekMonday(getMondayOfWeek(todayIST));
+              setSelectedDay(dayOfWeek <= 6 ? dayOfWeek : 1);
+            }}
+          >
+            Today
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              const nextDay = selectedDay >= 6 ? 1 : selectedDay + 1;
+              if (selectedDay >= 6) setWeekMonday((w) => addDaysISO(w, 7));
+              setSelectedDay(nextDay);
+            }}
+          >
+            Next Day
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+        </div>
+
         <div className="flex gap-1.5 overflow-x-auto pb-1">
           {weekDays.map((d) => (
             <button

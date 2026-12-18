@@ -563,6 +563,7 @@ export function ManageEventParticipantsPage() {
   const { eventId } = useParams();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
+  const [participantFilter, setParticipantFilter] = useState<'all' | 'active' | 'withdrawn' | 'self' | 'assigned' | 'cancelled'>('all');
   const [selectedToAdd, setSelectedToAdd] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -601,7 +602,20 @@ export function ManageEventParticipantsPage() {
     queryFn: () => fetchStudentsList(),
   });
 
-  const existingIds = new Set((participantsQuery.data ?? []).map((p) => p.student_id));
+  const existingIds = new Set(
+    (participantsQuery.data ?? [])
+      .filter((p) => (p.registration_status ?? 'registered') === 'registered')
+      .map((p) => p.student_id),
+  );
+  const filteredRoster = (participantsQuery.data ?? []).filter((p) => {
+    const regStatus = p.registration_status ?? 'registered';
+    if (participantFilter === 'active') return regStatus === 'registered';
+    if (participantFilter === 'withdrawn') return regStatus === 'withdrawn';
+    if (participantFilter === 'cancelled') return regStatus === 'cancelled';
+    if (participantFilter === 'self') return p.registration_source !== 'event_head_added';
+    if (participantFilter === 'assigned') return p.registration_source === 'event_head_added';
+    return true;
+  });
   const candidateStudents = (studentsQuery.data ?? [])
     .filter((s) => !existingIds.has(s.id))
     .filter((s) => {
@@ -871,40 +885,84 @@ export function ManageEventParticipantsPage() {
 
           {/* Current Roster */}
           <section className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3">
-            <h3 className="text-sm font-bold text-primary">
-              Event Roster ({(participantsQuery.data ?? []).length})
-            </h3>
-            {(participantsQuery.data ?? []).length === 0 ? (
-              <p className="text-xs text-text-muted">No students added yet.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-primary">
+                Event Roster &amp; History ({filteredRoster.length} / {(participantsQuery.data ?? []).length})
+              </h3>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['all', 'All'],
+                  ['active', 'Active'],
+                  ['self', 'Self Registered'],
+                  ['assigned', 'Event Head Assigned'],
+                  ['withdrawn', 'Withdrawn'],
+                  ['cancelled', 'Cancelled'],
+                ] as const
+              ).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setParticipantFilter(k)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    participantFilter === k
+                      ? 'bg-[#681B91] text-white'
+                      : 'bg-surface-container-low text-text-muted hover:bg-[#F3E8FA]'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            {filteredRoster.length === 0 ? (
+              <p className="text-xs text-text-muted">No participants match this filter.</p>
             ) : (
               <div className="divide-y divide-surface-container max-h-80 overflow-y-auto">
-                {(participantsQuery.data ?? []).map((p) => {
+                {filteredRoster.map((p) => {
                   const st = p.students as {
                     full_name?: string;
                     roll_no?: string;
                     departments?: { name?: string };
                   } | null;
+                  const regStatus = p.registration_status ?? 'registered';
                   const sourceLabel =
                     p.registration_source === 'event_head_added'
-                      ? 'Added by Event Head'
-                      : 'Self-Registered';
+                      ? 'Event Head Assigned'
+                      : 'Self Registered';
                   return (
                     <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                      <div>
+                      <div className="min-w-0">
                         <p className="font-bold text-text-primary">
                           {st?.full_name} ({st?.roll_no})
                         </p>
                         <p className="text-text-muted">{st?.departments?.name}</p>
+                        <p className="text-[10px] text-text-muted">
+                          {p.registered_at ? `Registered: ${new Date(p.registered_at).toLocaleString('en-IN')}` : ''}
+                          {p.withdrawn_at ? ` • Withdrawn: ${new Date(p.withdrawn_at).toLocaleString('en-IN')}` : ''}
+                          {p.cancelled_at ? ` • Cancelled: ${new Date(p.cancelled_at).toLocaleString('en-IN')}` : ''}
+                        </p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         <Badge variant={p.registration_source === 'event_head_added' ? 'gold' : 'muted'}>
                           {sourceLabel}
                         </Badge>
-                        <Badge variant="lavender">{p.status}</Badge>
-                        {p.status === 'draft' && (
+                        <Badge
+                          variant={
+                            regStatus === 'registered'
+                              ? 'approved'
+                              : regStatus === 'withdrawn' || regStatus === 'cancelled'
+                                ? 'rejected'
+                                : 'lavender'
+                          }
+                        >
+                          {regStatus}
+                        </Badge>
+                        {regStatus === 'registered' && (
                           <button
                             type="button"
                             onClick={() => void handleRemove(p.id)}
+                            title="Cancel registration"
                             className="p-1.5 text-status-rejected hover:bg-[#FFEBEE] rounded"
                           >
                             <Trash2 className="h-4 w-4" />
