@@ -8,12 +8,30 @@
   html,
   body {
     width: 100%;
+    max-width: 100%;
     margin: 0;
     padding: 0;
     overflow-x: clip;
+    overscroll-behavior-x: none;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     background-color: #f3f3f3;
     color: #252525;
+  }
+
+  #root {
+    width: 100%;
+    max-width: 100%;
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  /* Prevent iOS Safari auto-zoom & horizontal viewport shift when focusing inputs */
+  @media (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px;
+    }
   }
 
   .pt-safe {

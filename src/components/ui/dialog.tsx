@@ -32,7 +32,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'fixed left-[50%] top-[50%] z-50 w-[94vw] max-w-xl max-h-[90vh] overflow-y-auto translate-x-[-50%] translate-y-[-50%] rounded-2xl border border-border-subtle bg-surface-white p-5 sm:p-6 shadow-rec-pass focus:outline-none',
+        'fixed left-[50%] top-[50%] z-50 w-[94vw] max-w-xl max-h-[90dvh] overflow-y-auto overflow-x-hidden translate-x-[-50%] translate-y-[-50%] rounded-2xl border border-border-subtle bg-surface-white p-5 sm:p-6 shadow-rec-pass focus:outline-none',
         className,
       )}
       {...props}

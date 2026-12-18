@@ -129,14 +129,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     const { data } = await supabase.auth.getSession();
-    setSession(data.session);
     if (data.session?.user) {
       const loaded = await loadUserProfile(data.session.user.id);
-      setUser(loaded);
+      flushSync(() => {
+        setSession(data.session);
+        setUser(loaded);
+        setLoading(false);
+      });
     } else {
-      setUser(null);
+      flushSync(() => {
+        setSession(null);
+        setUser(null);
+        setLoading(false);
+      });
     }
-    setLoading(false);
   }, [loadUserProfile]);
 
   useEffect(() => {

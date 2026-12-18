@@ -49,24 +49,50 @@ export function ChangePasswordPage() {
   const onSubmit = async (values: FormValues) => {
     setErrorMsg(null);
     try {
+      const { data: sessData } = await supabase.auth.getSession();
+      const activeEmail = user?.email ?? sessData.session?.user?.email;
+      const activeUserId = user?.id ?? sessData.session?.user?.id;
+
+      if (!activeEmail || !activeUserId) {
+        setErrorMsg('Your session has expired. Please sign in again with your temporary password.');
+        return;
+      }
+
+      // Re-verify current/temporary password and guarantee a fresh, valid Supabase Auth session
+      // before calling updateUser() (prevents "Auth session missing!" on stale/missing sessions).
+      const { data: reauthData, error: reauthErr } = await supabase.auth.signInWithPassword({
+        email: activeEmail,
+        password: values.currentPassword,
+      });
+      if (reauthErr || !reauthData.session) {
+        throw new Error(
+          reauthErr?.message?.toLowerCase().includes('invalid')
+            ? 'Current / temporary password is incorrect.'
+            : reauthErr?.message || 'Unable to verify your session. Please sign in again.',
+        );
+      }
+
       const { error } = await supabase.auth.updateUser({ password: values.newPassword });
       if (error) throw error;
 
-      if (user) {
-        await supabase
-          .from('profiles')
-          .update({ must_change_password: false, activated_at: new Date().toISOString() })
-          .eq('id', user.id);
+      const { error: profileErr } = await supabase
+        .from('profiles')
+        .update({ must_change_password: false, activated_at: new Date().toISOString() })
+        .eq('id', activeUserId);
+      if (profileErr) throw profileErr;
 
-        await supabase
-          .from('account_security_settings')
-          .upsert({
-            user_id: user.id,
-            last_password_changed_at: new Date().toISOString(),
-          });
+      await supabase
+        .from('account_security_settings')
+        .upsert({
+          user_id: activeUserId,
+          last_password_changed_at: new Date().toISOString(),
+        });
 
-        await refreshProfile();
+      await refreshProfile();
+      if (user?.role) {
         navigate(ROLE_HOME_ROUTES[user.role], { replace: true });
+      } else {
+        navigate('/login', { replace: true });
       }
     } catch (err) {
       setErrorMsg(extractErrorMessage(err));
@@ -74,8 +100,8 @@ export function ChangePasswordPage() {
   };
 
   return (
-    <div className="min-h-screen bg-canvas-base flex items-center justify-center px-4 py-8">
-      <div className="w-full max-w-[440px] rounded-xl border border-border-subtle bg-surface-white p-6 shadow-rec-card space-y-4">
+    <div className="min-h-dvh w-full overflow-x-clip overflow-y-auto bg-canvas-base flex flex-col items-center justify-center px-4 py-6 pt-safe pb-safe">
+      <div className="w-full max-w-[440px] rounded-xl border border-border-subtle bg-surface-white p-5 sm:p-6 shadow-rec-card space-y-4">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-rec-lavender text-primary-container">
             <KeyRound className="h-5 w-5" />

@@ -139,7 +139,7 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen flex bg-canvas-base text-text-primary">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip flex bg-canvas-base text-text-primary">
       {/* Desktop Collapsible Sidebar (hidden on < lg) */}
       <aside
         aria-label="Primary sidebar navigation"
@@ -385,7 +385,7 @@ export function AppShell({
         <PwaBanners isOnline={isOnline} />
 
         {/* Page Main Content */}
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-24 lg:pb-8">
+        <main className="flex-1 w-full min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 lg:pb-8 overflow-x-clip">
           {children}
         </main>
       </div>
@@ -423,7 +423,7 @@ export function AppShell({
       {/* Left-Side Mobile Navigation Drawer + Backdrop */}
       <div
         className={cn(
-          'lg:hidden fixed inset-0 z-50 transition-opacity duration-300',
+          'lg:hidden fixed inset-0 z-50 overflow-hidden transition-opacity duration-300',
           drawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
         )}
         aria-hidden={!drawerOpen}

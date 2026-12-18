@@ -60,7 +60,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-canvas-base flex flex-col justify-between px-4 py-6 pt-safe pb-safe">
+    <div className="min-h-dvh w-full overflow-x-clip overflow-y-auto bg-canvas-base flex flex-col justify-between px-4 py-6 pt-safe pb-safe">
       <div className="w-full max-w-[440px] mx-auto space-y-4">
         {/* Top Institutional Strip (from Stitch institutional_login) */}
         <div className="flex items-center justify-between pt-1">

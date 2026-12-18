@@ -97,7 +97,7 @@ export function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen bg-canvas-base flex items-center justify-center px-4 py-8">
+    <div className="min-h-dvh w-full overflow-x-clip overflow-y-auto bg-canvas-base flex items-center justify-center px-4 py-6 pt-safe pb-safe">
       <div className="w-full max-w-[440px] space-y-4">
         <Link
           to="/login"
