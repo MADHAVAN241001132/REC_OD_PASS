@@ -32,76 +32,55 @@ export function ProfilePage() {
     queryKey: ['profile-student-academic', user?.id],
     enabled: Boolean(user?.id && isStudent && isSupabaseConfigured),
     queryFn: async () => {
-      const { data: st, error } = await supabase
-        .from('students')
-        .select('id, roll_no, year_of_study, section, department_id, class_id, departments(name), academic_years(label), semesters(label, semester_number)')
-        .eq('user_id', user!.id)
-        .maybeSingle();
-      if (error || !st) return null;
-
-      const [ciRes, menRes, authRes, subjRes] = await Promise.all([
-        st.class_id
-          ? supabase
-              .from('class_admin_assignments')
-              .select('profiles!class_admin_assignments_user_id_fkey(full_name)')
-              .eq('class_id', st.class_id)
-              .eq('is_active', true)
-              .limit(1)
-              .maybeSingle()
-          : Promise.resolve({ data: null }),
-        supabase
-          .from('mentor_assignments')
-          .select('profiles!mentor_assignments_mentor_user_id_fkey(full_name)')
-          .eq('student_id', st.id)
-          .eq('is_active', true)
-          .limit(1)
-          .maybeSingle(),
-        supabase
-          .from('department_authority_assignments')
-          .select('authority_role, profiles!department_authority_assignments_user_id_fkey(full_name)')
-          .eq('department_id', st.department_id)
-          .eq('is_active', true),
-        supabase
-          .from('student_subject_assignments')
-          .select('subject_offering_id, subject_offerings(subjects(subject_code, subject_name), faculty_subject_assignments(faculty(full_name, staff_id)))')
-          .eq('student_id', st.id),
-      ]);
-
-      const authRows = (authRes.data ?? []) as Array<{
-        authority_role: string;
-        profiles?: { full_name?: string } | null;
-      }>;
-
-      const subjectFaculty = ((subjRes.data ?? []) as Array<Record<string, unknown>>).map((row) => {
-        const off = row.subject_offerings as {
-          subjects?: { subject_code?: string; subject_name?: string } | null;
-          faculty_subject_assignments?: Array<{ faculty?: { full_name?: string; staff_id?: string } | null }> | null;
-        } | null;
-        const fac = off?.faculty_subject_assignments?.[0]?.faculty;
-        return {
-          code: off?.subjects?.subject_code ?? '-',
-          name: off?.subjects?.subject_name ?? 'Subject',
-          facultyName: fac?.full_name ?? 'Assigned Faculty',
-          staffId: fac?.staff_id ?? '-',
-        };
+      const { data, error } = await supabase.rpc('get_student_academic_profile_details', {
+        p_student_id: null,
       });
-
-      return {
-        student: st as unknown as {
+      if (error || !data) return null;
+      const d = data as {
+        found?: boolean;
+        student?: {
           roll_no: string;
           year_of_study: number;
           section: string;
-          departments?: { name?: string } | null;
-          academic_years?: { label?: string } | null;
-          semesters?: { label?: string; semester_number?: number } | null;
+          department_name?: string;
+          academic_year_label?: string;
+          semester_label?: string;
+          semester_number?: number;
+        };
+        authorities?: {
+          ci?: string | null;
+          mentor?: string | null;
+          ahod?: string | null;
+          hod?: string | null;
+        };
+        subjectFaculty?: Array<{
+          code: string;
+          name: string;
+          facultyName: string;
+          staffId: string;
+          labBatch?: string;
+        }>;
+      };
+      if (!d.found || !d.student) return null;
+      return {
+        student: {
+          roll_no: d.student.roll_no,
+          year_of_study: d.student.year_of_study,
+          section: d.student.section,
+          departments: { name: d.student.department_name ?? '-' },
+          academic_years: { label: d.student.academic_year_label ?? '-' },
+          semesters: {
+            label: d.student.semester_label ?? '-',
+            semester_number: d.student.semester_number,
+          },
         },
         authorities: {
-          ci: (ciRes.data as { profiles?: { full_name?: string } | null } | null)?.profiles?.full_name ?? 'Unassigned',
-          mentor: (menRes.data as { profiles?: { full_name?: string } | null } | null)?.profiles?.full_name ?? 'Unassigned',
-          ahod: authRows.find((r) => r.authority_role === 'ahod' || r.authority_role === 'department_head')?.profiles?.full_name ?? 'Unassigned',
-          hod: authRows.find((r) => r.authority_role === 'hod')?.profiles?.full_name ?? 'Unassigned',
+          ci: d.authorities?.ci || 'Unassigned',
+          mentor: d.authorities?.mentor || 'Unassigned',
+          ahod: d.authorities?.ahod || 'Unassigned',
+          hod: d.authorities?.hod || 'Unassigned',
         },
-        subjectFaculty,
+        subjectFaculty: d.subjectFaculty ?? [],
       };
     },
   });
