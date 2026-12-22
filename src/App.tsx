@@ -69,6 +69,7 @@ import {
   ManageEventParticipantsPage,
   MyEventsPage,
 } from '@/features/events/EventHeadPortal';
+import { EventWiseApprovalCenter } from '@/features/events/EventWiseApprovalCenter';
 
 import {
   ClassInchargeAnalyticsPage,
@@ -210,6 +211,7 @@ export function App() {
             <Route element={<ProtectedRoute allowedRoles={['ahod']} />}>
               <Route path="/ahod/dashboard" element={<AhodDashboard />} />
               <Route path="/ahod/pending" element={<AhodListPage mode="pending" />} />
+              <Route path="/ahod/event-ods" element={<EventWiseApprovalCenter role="ahod" />} />
               <Route path="/ahod/approved" element={<AhodListPage mode="approved" />} />
               <Route path="/ahod/rejected" element={<AhodListPage mode="rejected" />} />
               <Route path="/ahod/revoked" element={<AhodListPage mode="revoked" />} />
@@ -221,6 +223,7 @@ export function App() {
             <Route element={<ProtectedRoute allowedRoles={['hod']} />}>
               <Route path="/hod/dashboard" element={<HodDashboard />} />
               <Route path="/hod/pending" element={<HodPendingApprovalsPage />} />
+              <Route path="/hod/event-ods" element={<EventWiseApprovalCenter role="hod" />} />
               <Route path="/hod/signature" element={<HodSignaturePage />} />
               <Route path="/hod/approved" element={<HodApprovedAndRevokedPage mode="approved" />} />
               <Route path="/hod/rejected" element={<HodApprovedAndRevokedPage mode="rejected" />} />
@@ -235,6 +238,10 @@ export function App() {
               <Route path="/event-head/retrospective" element={<EventHeadRetrospectivePage />} />
               <Route path="/event-head/create" element={<CreateEventPage />} />
               <Route path="/event-head/events" element={<MyEventsPage />} />
+              <Route
+                path="/event-head/events/:eventId/edit"
+                element={<CreateEventPage />}
+              />
               <Route
                 path="/event-head/events/:eventId"
                 element={<ManageEventParticipantsPage />}

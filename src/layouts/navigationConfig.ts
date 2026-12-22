@@ -104,7 +104,8 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
   ],
   ahod: [
     { label: 'Dashboard', to: '/ahod/dashboard', icon: LayoutDashboard, mobilePrimary: true },
-    { label: 'Pending OD Requests', to: '/ahod/pending', icon: CheckSquare, mobilePrimary: true },
+    { label: 'Individual OD Requests', to: '/ahod/pending', icon: CheckSquare, mobilePrimary: true },
+    { label: 'Event OD Requests', to: '/ahod/event-ods', icon: Sparkles },
     { label: 'Approved Records', to: '/ahod/approved', icon: ShieldCheck, mobilePrimary: true },
     { label: 'Rejected Records', to: '/ahod/rejected', icon: XCircle },
     { label: 'Revoked Passes', to: '/ahod/revoked', icon: ShieldAlert },
@@ -116,7 +117,8 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
   ],
   hod: [
     { label: 'Dashboard', to: '/hod/dashboard', icon: LayoutDashboard, mobilePrimary: true },
-    { label: 'Pending Final Approvals', to: '/hod/pending', icon: Award, mobilePrimary: true },
+    { label: 'Individual OD Requests', to: '/hod/pending', icon: Award, mobilePrimary: true },
+    { label: 'Event OD Requests', to: '/hod/event-ods', icon: Sparkles },
     { label: 'Digital Signature', to: '/hod/signature', icon: PenTool, mobilePrimary: true },
     { label: 'Approved OD Records', to: '/hod/approved', icon: ShieldCheck },
     { label: 'Rejected Records', to: '/hod/rejected', icon: XCircle },

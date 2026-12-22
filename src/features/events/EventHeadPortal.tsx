@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -7,16 +7,19 @@ import {
   Bell,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
+  Eye,
   FilePlus2,
   Image as ImageIcon,
+  Pencil,
   Plus,
   Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
-  Upload,
   User,
   Users,
   XCircle,
@@ -59,6 +62,7 @@ import {
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
+import { FileUploadCard } from '@/components/shared/FileUploadCard';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -192,6 +196,8 @@ export function EventHeadDashboard() {
 }
 
 export function CreateEventPage() {
+  const { eventId: editEventId } = useParams();
+  const isEditing = Boolean(editEventId);
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -212,12 +218,51 @@ export function CreateEventPage() {
   const [maxCapacity, setMaxCapacity] = useState('');
   const [instructions, setInstructions] = useState('');
   const [posterFile, setPosterFile] = useState<File | null>(null);
-  const [posterPreview, setPosterPreview] = useState<string | null>(null);
+  const [existingPosterPath, setExistingPosterPath] = useState<string | null>(null);
+  const [removeExistingPoster, setRemoveExistingPoster] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [publishNow, setPublishNow] = useState(true);
   const [departmentId, setDepartmentId] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const editEventQuery = useQuery({
+    queryKey: ['edit-event-detail', editEventId],
+    enabled: Boolean(editEventId && isSupabaseConfigured),
+    queryFn: async () => {
+      const { data, error } = await supabase.from('events').select('*').eq('id', editEventId!).single();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  useEffect(() => {
+    const ev = editEventQuery.data;
+    if (!ev) return;
+    setEventName(ev.event_name || '');
+    setEventType(ev.category || ev.event_type || 'Technical Symposium');
+    setClubName(ev.club_name || '');
+    setOrganizer(ev.organizer || 'Rajalakshmi Engineering College');
+    setVenue(ev.venue || '');
+    setDescription(ev.description || '');
+    setStartDate(ev.start_date || todayIST);
+    setEndDate(ev.end_date || todayIST);
+    setStartTime((ev.start_time || '09:00').slice(0, 5));
+    setEndTime((ev.end_time || '16:00').slice(0, 5));
+    setRegDeadlineDate(ev.registration_deadline_date || ev.start_date || todayIST);
+    setRegDeadlineTime((ev.registration_deadline_time || '17:00').slice(0, 5));
+    setMaxCapacity(ev.max_capacity ? String(ev.max_capacity) : '');
+    setInstructions(ev.additional_instructions || '');
+    setDepartmentId(ev.department_id || '');
+    setExistingPosterPath(ev.poster_path || null);
+    setPublishNow(ev.status !== 'draft');
+  }, [editEventQuery.data, todayIST]);
+
   const deptsQuery = useQuery({ queryKey: ['departments'], enabled: isSupabaseConfigured, queryFn: fetchDepartments });
+  const itDept = (deptsQuery.data ?? []).find((d) => d.code === 'IT');
+  useEffect(() => {
+    if (!departmentId && itDept?.id) setDepartmentId(itDept.id);
+  }, [departmentId, itDept?.id]);
+
   const categoriesQuery = useQuery({
     queryKey: ['od-categories-active'],
     enabled: isSupabaseConfigured,
@@ -233,9 +278,9 @@ export function CreateEventPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
-    if (endDate < startDate) {
-      toast.error('Event end date cannot precede start date.');
+    if (!user || saving) return;
+    if (endDate < startDate || (endDate === startDate && endTime <= startTime)) {
+      toast.error('Event end date/time must be after start date/time.');
       return;
     }
     if (regDeadlineDate > endDate) {
@@ -244,6 +289,51 @@ export function CreateEventPage() {
     }
     setSaving(true);
     try {
+      let posterPath: string | null | undefined = undefined;
+      if (posterFile) {
+        const ext = posterFile.name.split('.').pop()?.toLowerCase() || 'png';
+        const storagePath = `posters/${user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error: uploadErr } = await supabase.storage
+          .from('event-posters')
+          .upload(storagePath, posterFile, { upsert: true });
+        if (uploadErr) throw uploadErr;
+        posterPath = storagePath;
+      } else if (removeExistingPoster) {
+        posterPath = null;
+      }
+
+      if (isEditing && editEventId) {
+        const payload: Record<string, unknown> = {
+          event_name: eventName.trim(),
+          category: eventType,
+          club_name: clubName.trim(),
+          organizer: organizer.trim(),
+          venue: venue.trim(),
+          description: description.trim(),
+          start_date: startDate,
+          end_date: endDate,
+          start_time: startTime,
+          end_time: endTime,
+          registration_deadline_date: regDeadlineDate,
+          registration_deadline_time: regDeadlineTime,
+          max_capacity: maxCapacity ? Number(maxCapacity) : '',
+          additional_instructions: instructions.trim(),
+          publish_now: publishNow,
+        };
+        if (posterPath !== undefined) payload.poster_path = posterPath;
+
+        const { error } = await supabase.rpc('event_head_update_event', {
+          p_event_id: editEventId,
+          p_payload: payload,
+        });
+        if (error) throw error;
+        toast.success('Event updated successfully.');
+        await queryClient.invalidateQueries({ queryKey: ['eh-events'] });
+        await queryClient.invalidateQueries({ queryKey: ['event-detail', editEventId] });
+        navigate(`/event-head/events/${editEventId}`);
+        return;
+      }
+
       const { data: ay } = await supabase
         .from('academic_years')
         .select('id')
@@ -253,17 +343,6 @@ export function CreateEventPage() {
 
       if (!ay?.id) throw new Error('No current academic year configured.');
 
-      let posterPath: string | null = null;
-      if (posterFile) {
-        const ext = posterFile.name.split('.').pop()?.toLowerCase() || 'png';
-        const storagePath = `posters/${user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const { error: uploadErr } = await supabase.storage
-          .from('event-posters')
-          .upload(storagePath, posterFile, { upsert: true });
-        if (uploadErr) throw uploadErr;
-        posterPath = storagePath;
-      }
-
       const { data: created, error } = await supabase
         .from('events')
         .insert({
@@ -271,7 +350,7 @@ export function CreateEventPage() {
           event_type: eventType,
           category: eventType,
           club_name: clubName.trim() || null,
-          poster_path: posterPath,
+          poster_path: posterPath ?? null,
           organizer: organizer.trim(),
           venue: venue.trim(),
           description: description.trim(),
@@ -284,7 +363,7 @@ export function CreateEventPage() {
           max_capacity: maxCapacity ? Number(maxCapacity) : null,
           additional_instructions: instructions.trim() || null,
           event_head_id: user.id,
-          department_id: departmentId,
+          department_id: departmentId || itDept?.id,
           academic_year_id: ay.id,
           status: publishNow ? 'registration_open' : 'draft',
         })
@@ -448,7 +527,7 @@ export function CreateEventPage() {
             onChange={(e) => setInstructions(e.target.value)}
           />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-border-subtle bg-surface-container-low p-3.5">
+        <div className="space-y-3 rounded-xl border border-border-subtle bg-surface-container-low p-4">
           <div className="space-y-1">
             <Label htmlFor="ev-club">Club / Association Name (Optional)</Label>
             <Input
@@ -458,50 +537,32 @@ export function CreateEventPage() {
               onChange={(e) => setClubName(e.target.value)}
             />
           </div>
-          <div className="space-y-1">
-            <Label htmlFor="ev-poster">Event Poster (Optional)</Label>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-white px-3 py-2 text-xs font-semibold text-primary hover:bg-[#F3E8FA]">
-                <Upload className="h-3.5 w-3.5" />
-                <span>{posterFile ? 'Replace Poster' : 'Upload Poster'}</span>
-                <input
-                  id="ev-poster"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0] ?? null;
-                    setPosterFile(f);
-                    if (f) {
-                      const reader = new FileReader();
-                      reader.onload = () => setPosterPreview(String(reader.result || ''));
-                      reader.readAsDataURL(f);
-                    } else {
-                      setPosterPreview(null);
-                    }
-                  }}
-                />
-              </label>
-              {posterFile && (
+          <div className="space-y-1.5">
+            <Label>Event Poster (Optional)</Label>
+            <FileUploadCard
+              label={posterFile ? 'Selected Event Poster' : existingPosterPath && !removeExistingPoster ? 'Existing Poster Attached (Upload to Replace)' : 'Drag & drop or select event poster'}
+              accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+              maxSizeBytes={10 * 1024 * 1024}
+              file={posterFile}
+              onFileSelect={(f) => {
+                setPosterFile(f);
+                if (f) setRemoveExistingPoster(false);
+              }}
+              helperText="PNG, JPG, or WEBP up to 10 MB"
+            />
+            {existingPosterPath && !posterFile && !removeExistingPoster && (
+              <div className="flex items-center justify-between rounded-lg bg-white border border-border-subtle px-3 py-2 text-xs">
+                <span className="truncate font-medium text-text-primary">Existing poster saved</span>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  onClick={() => {
-                    setPosterFile(null);
-                    setPosterPreview(null);
-                  }}
+                  className="text-status-rejected h-7"
+                  onClick={() => setRemoveExistingPoster(true)}
                 >
-                  Remove
+                  Remove Existing Poster
                 </Button>
-              )}
-            </div>
-            {posterPreview && (
-              <img
-                src={posterPreview}
-                alt="Event poster preview"
-                className="mt-2 h-24 w-auto rounded-lg border border-border-subtle object-cover"
-              />
+              </div>
             )}
           </div>
         </div>
@@ -514,10 +575,34 @@ export function CreateEventPage() {
           />
           <span>Publish immediately for student registration</span>
         </label>
-        <Button type="submit" size="lg" className="w-full" disabled={saving}>
-          {saving ? 'Saving...' : publishNow ? 'Publish Event & Open Registration' : 'Save Draft Event'}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => setPreviewOpen(true)}>
+            <Eye className="h-4 w-4" />
+            Preview Event
+          </Button>
+          <Button type="submit" size="lg" className="flex-1" disabled={saving}>
+            {saving ? 'Saving...' : isEditing ? 'Save Event Changes' : publishNow ? 'Publish Event & Open Registration' : 'Save Draft Event'}
+          </Button>
+        </div>
       </form>
+
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{eventName || 'Event Preview'}</DialogTitle>
+            <DialogDescription>{eventType} {clubName ? `• ${clubName}` : ''}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 text-xs">
+            <p><strong>Organizer:</strong> {organizer}</p>
+            <p><strong>Venue:</strong> {venue || 'TBD'}</p>
+            <p><strong>Schedule:</strong> {startDate} to {endDate} ({startTime} – {endTime})</p>
+            <p><strong>Registration Deadline:</strong> {regDeadlineDate} {regDeadlineTime}</p>
+            <p><strong>Max Capacity:</strong> {maxCapacity || 'Unlimited'}</p>
+            {instructions && <p><strong>Instructions:</strong> {instructions}</p>}
+            {description && <p className="text-text-muted whitespace-pre-wrap pt-1">{description}</p>}
+          </div>
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }
@@ -525,6 +610,10 @@ export function CreateEventPage() {
 export function MyEventsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [lifecycleTab, setLifecycleTab] = useState<'all' | 'draft' | 'upcoming' | 'ongoing' | 'completed' | 'cancelled'>('all');
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'newest' | 'upcoming' | 'name'>('newest');
+  const { dateStr: todayIST } = getISTParts();
 
   const eventsQuery = useQuery({
     queryKey: ['eh-events', user?.id],
@@ -540,31 +629,125 @@ export function MyEventsPage() {
     },
   });
 
+  const getLifecycle = (ev: { status?: string; start_date: string; end_date: string }) => {
+    if (ev.status === 'draft') return 'draft';
+    if (ev.status === 'cancelled') return 'cancelled';
+    if (ev.end_date < todayIST) return 'completed';
+    if (ev.start_date <= todayIST && ev.end_date >= todayIST) return 'ongoing';
+    return 'upcoming';
+  };
+
+  const allEvents = eventsQuery.data ?? [];
+  const counts = useMemo(() => {
+    const c = { all: allEvents.length, draft: 0, upcoming: 0, ongoing: 0, completed: 0, cancelled: 0 };
+    for (const ev of allEvents) c[getLifecycle(ev)]++;
+    return c;
+  }, [allEvents, todayIST]);
+
+  const filteredEvents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allEvents
+      .filter((ev) => {
+        if (lifecycleTab !== 'all' && getLifecycle(ev) !== lifecycleTab) return false;
+        if (!q) return true;
+        return (
+          ev.event_name.toLowerCase().includes(q) ||
+          (ev.club_name ?? '').toLowerCase().includes(q) ||
+          (ev.organizer ?? '').toLowerCase().includes(q) ||
+          (ev.venue ?? '').toLowerCase().includes(q) ||
+          (ev.category ?? ev.event_type ?? '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (sortBy === 'name') return a.event_name.localeCompare(b.event_name);
+        if (sortBy === 'upcoming') return a.start_date.localeCompare(b.start_date);
+        return (b.created_at ?? '').localeCompare(a.created_at ?? '');
+      });
+  }, [allEvents, lifecycleTab, search, sortBy, todayIST]);
+
   return (
     <AppShell
       title="My Events"
       breadcrumbs={[{ label: 'Event Head', to: '/event-head/dashboard' }, { label: 'My Events' }]}
     >
-      {eventsQuery.isLoading ? (
-        <CardSkeleton count={4} />
-      ) : (eventsQuery.data ?? []).length === 0 ? (
-        <EmptyStateCard
-          title="No events created yet"
-          description="Create an event to add participating students and submit per-student OD requests."
-          actionLabel="Create Event"
-          onAction={() => navigate('/event-head/create')}
-        />
-      ) : (
-        <ResponsiveCardGrid variant="detail">
-          {(eventsQuery.data ?? []).map((ev) => (
-            <EventCard
-              key={ev.id}
-              event={ev}
-              onManage={() => navigate(`/event-head/events/${ev.id}`)}
+      <div className="space-y-4">
+        <div className="rounded-2xl border border-border/70 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(['all', 'upcoming', 'ongoing', 'completed', 'draft', 'cancelled'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setLifecycleTab(t)}
+                className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                  lifecycleTab === t ? 'bg-primary text-white' : 'bg-surface-subtle text-text-muted'
+                }`}
+              >
+                {t.toUpperCase()} ({counts[t]})
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search events by name, club, organizer, venue..."
+              className="sm:col-span-2"
             />
-          ))}
-        </ResponsiveCardGrid>
-      )}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'newest' | 'upcoming' | 'name')}
+              className="rounded-xl border border-border bg-white px-3 py-2 text-xs font-semibold"
+            >
+              <option value="newest">Sort: Newest Created</option>
+              <option value="upcoming">Sort: Upcoming Date</option>
+              <option value="name">Sort: Event Name A–Z</option>
+            </select>
+          </div>
+        </div>
+
+        {eventsQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : filteredEvents.length === 0 ? (
+          <EmptyStateCard
+            title="No matching events"
+            description="Create an event or clear filters to view your events."
+            actionLabel="Create Event"
+            onAction={() => navigate('/event-head/create')}
+          />
+        ) : (
+          <ResponsiveCardGrid variant="detail">
+            {filteredEvents.map((ev) => (
+              <div key={ev.id} className="space-y-2">
+                <EventCard
+                  event={ev}
+                  onManage={() => navigate(`/event-head/events/${ev.id}`)}
+                />
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="flex-1"
+                    onClick={() => navigate(`/event-head/events/${ev.id}/edit`)}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Event
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="flex-1"
+                    onClick={() => navigate(`/event-head/tracking`)}
+                  >
+                    Track OD
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </ResponsiveCardGrid>
+        )}
+      </div>
     </AppShell>
   );
 }
@@ -1049,6 +1232,7 @@ export function EventTrackingPage() {
   const queryClient = useQueryClient();
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
+  const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
 
   const odsQuery = useQuery({
     queryKey: ['eh-tracking'],
@@ -1062,6 +1246,17 @@ export function EventTrackingPage() {
   );
   const filtered = useMemo(() => applyOdFilters(eventOds, filters), [eventOds, filters]);
 
+  const groupedEvents = useMemo(() => {
+    const map = new Map<string, { eventId: string; eventName: string; items: OdApplication[] }>();
+    for (const od of filtered) {
+      const key = od.event_id || od.event_or_activity_name;
+      const g = map.get(key) ?? { eventId: key, eventName: od.event_or_activity_name, items: [] };
+      g.items.push(od);
+      map.set(key, g);
+    }
+    return Array.from(map.values());
+  }, [filtered]);
+
   return (
     <AppShell
       title="Event OD Approval Tracking"
@@ -1072,31 +1267,90 @@ export function EventTrackingPage() {
           value={filters}
           onChange={setFilters}
           matchingCount={filtered.length}
-          showDepartment
+          showDepartment={false}
           showStatus
           showAcademicFilters
         />
         {odsQuery.isLoading ? (
           <CardSkeleton count={4} />
-        ) : filtered.length === 0 ? (
-          <EmptyStateCard title="No submitted event ODs" description="Submit an event roster to track per-student approvals." />
+        ) : groupedEvents.length === 0 ? (
+          <EmptyStateCard title="No submitted event ODs" description="Submit an event roster to track per-event and per-student approvals." />
         ) : (
-          <ResponsiveCardGrid variant="detail">
-            {filtered.map((od) => (
-              <ODApplicationCard
-                key={od.id}
-                od={od}
-                actions={
-                  od.status === 'hod_approved' ? (
-                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
-                      <XCircle className="mr-1 h-3.5 w-3.5" />
-                      Revoke Pass
+          <div className="space-y-4">
+            {groupedEvents.map((g) => {
+              const pendingAhod = g.items.filter((i) => i.status === 'pending_ahod').length;
+              const pendingHod = g.items.filter((i) => i.status === 'pending_hod').length;
+              const approved = g.items.filter((i) => i.status === 'hod_approved').length;
+              const rejected = g.items.filter((i) => i.status === 'rejected').length;
+              const revoked = g.items.filter((i) => i.status === 'revoked' || i.status === 'cancelled').length;
+              const pct = g.items.length > 0 ? Math.round((approved / g.items.length) * 100) : 0;
+              const expanded = expandedEventId === g.eventId;
+
+              return (
+                <div key={g.eventId} className="rounded-2xl border border-[#E7B4FF] bg-white p-5 shadow-sm space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-extrabold text-primary">{g.eventName}</h3>
+                      <p className="text-xs text-text-muted">
+                        {g.items.length} Submitted • {pct}% Finally Approved
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setExpandedEventId(expanded ? null : g.eventId)}
+                    >
+                      {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                      {expanded ? 'Hide Participants' : `View Participants (${g.items.length})`}
                     </Button>
-                  ) : undefined
-                }
-              />
-            ))}
-          </ResponsiveCardGrid>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
+                    <div className="rounded-lg bg-amber-50 p-2 border border-amber-200">
+                      <span className="text-[10px] text-amber-800 block">Pending AHOD</span>
+                      <span className="font-extrabold text-amber-900">{pendingAhod}</span>
+                    </div>
+                    <div className="rounded-lg bg-purple-50 p-2 border border-purple-200">
+                      <span className="text-[10px] text-purple-800 block">Pending HOD</span>
+                      <span className="font-extrabold text-purple-900">{pendingHod}</span>
+                    </div>
+                    <div className="rounded-lg bg-emerald-50 p-2 border border-emerald-200">
+                      <span className="text-[10px] text-emerald-800 block">Approved</span>
+                      <span className="font-extrabold text-emerald-900">{approved}</span>
+                    </div>
+                    <div className="rounded-lg bg-red-50 p-2 border border-red-200">
+                      <span className="text-[10px] text-red-800 block">Rejected</span>
+                      <span className="font-extrabold text-red-900">{rejected}</span>
+                    </div>
+                    <div className="rounded-lg bg-slate-100 p-2 border border-slate-200">
+                      <span className="text-[10px] text-slate-700 block">Withdrawn / Revoked</span>
+                      <span className="font-extrabold text-slate-900">{revoked}</span>
+                    </div>
+                  </div>
+
+                  {expanded && (
+                    <ResponsiveCardGrid variant="detail" className="pt-2">
+                      {g.items.map((od) => (
+                        <ODApplicationCard
+                          key={od.id}
+                          od={od}
+                          actions={
+                            od.status === 'pending_ahod' ? (
+                              <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                                <XCircle className="mr-1 h-3.5 w-3.5" />
+                                Withdraw Submission
+                              </Button>
+                            ) : undefined
+                          }
+                        />
+                      ))}
+                    </ResponsiveCardGrid>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
 
         <RevokeOdDialog

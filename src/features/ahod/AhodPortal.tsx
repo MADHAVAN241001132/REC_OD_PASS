@@ -158,7 +158,7 @@ export function AhodListPage({
     return (odsQuery.data ?? []).filter((o) => {
       if (ahodDeptId && o.department_id !== ahodDeptId) return false;
       if (categoryFilter !== 'all' && o.application_category !== categoryFilter) return false;
-      if (mode === 'pending') return o.status === 'pending_ahod' || o.status === 'pending_department';
+      if (mode === 'pending') return o.od_type !== 'event' && (o.status === 'pending_ahod' || o.status === 'pending_department');
       if (mode === 'approved') return Boolean(o.ahod_approved_at) || o.status === 'pending_hod' || o.status === 'hod_approved';
       if (mode === 'rejected') return o.status === 'rejected';
       return o.status === 'revoked';
@@ -322,10 +322,10 @@ export function AhodListPage({
                 key={od.id}
                 od={od}
                 actions={
-                  mode === 'approved' && od.status === 'hod_approved' ? (
+                  mode === 'approved' && od.status === 'pending_hod' ? (
                     <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
                       <XCircle className="mr-1 h-3.5 w-3.5" />
-                      Revoke Pass
+                      Withdraw Approval
                     </Button>
                   ) : undefined
                 }

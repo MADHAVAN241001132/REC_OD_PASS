@@ -567,14 +567,14 @@ export function ClassInchargeRecordsPage({
                 key={od.id}
                 od={od}
                 actions={
-                  mode === 'approved' && od.status === 'hod_approved' ? (
+                  mode === 'approved' && od.status === 'pending_mentor' ? (
                     <Button
                       size="sm"
                       variant="destructive"
                       onClick={() => setRevokeTarget(od)}
                     >
                       <XCircle className="mr-1 h-3.5 w-3.5" />
-                      Revoke Pass
+                      Withdraw Approval
                     </Button>
                   ) : undefined
                 }

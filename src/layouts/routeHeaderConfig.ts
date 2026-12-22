@@ -302,9 +302,14 @@ const EXACT_ROUTE_HEADERS: Record<string, Omit<RouteHeaderMeta, 'roleLabel'>> = 
     icon: LayoutDashboard,
   },
   '/ahod/pending': {
-    title: 'Pending AHOD OD Approvals',
-    description: 'Review Advance, Retrospective, and Event-Wise group OD applications before forwarding to HOD.',
+    title: 'Individual OD Requests — AHOD Review',
+    description: 'Review Advance and Retrospective individual OD applications before forwarding to HOD.',
     icon: CheckSquare,
+  },
+  '/ahod/event-ods': {
+    title: 'Event OD Requests — AHOD Bulk Review',
+    description: 'Review Event Head-submitted group OD batches and forward eligible participants to HOD.',
+    icon: Sparkles,
   },
   '/ahod/approved': {
     title: 'Approved Department OD Records',
@@ -339,9 +344,14 @@ const EXACT_ROUTE_HEADERS: Record<string, Omit<RouteHeaderMeta, 'roleLabel'>> = 
     icon: LayoutDashboard,
   },
   '/hod/pending': {
-    title: 'Pending Final HOD Approvals',
-    description: 'Digitally sign and approve AHOD-forwarded individual and event OD applications.',
+    title: 'Individual OD Requests — HOD Final Signature',
+    description: 'Digitally sign and approve AHOD-forwarded individual OD applications.',
     icon: Award,
+  },
+  '/hod/event-ods': {
+    title: 'Event OD Requests — HOD Bulk Signature',
+    description: 'Digitally sign AHOD-approved event participant batches and issue individual QR OD passes.',
+    icon: Sparkles,
   },
   '/hod/signature': {
     title: 'HOD Digital Signature Management',
@@ -445,6 +455,15 @@ export function resolveRouteHeaderMeta(
     return {
       ...exact,
       roleLabel: `${roleName} • Information Technology`,
+    };
+  }
+
+  if (pathname.startsWith('/event-head/events/') && pathname.endsWith('/edit')) {
+    return {
+      title: 'Edit Institutional Event',
+      description: 'Update event details, schedule, registration settings, and optional event poster.',
+      roleLabel: `${roleName} • Edit Event`,
+      icon: FilePlus2,
     };
   }
 

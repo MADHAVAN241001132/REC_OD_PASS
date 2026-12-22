@@ -713,7 +713,7 @@ export function MentorRecordsPage({
     const menteeOds = (odsQuery.data ?? []).filter((o) => menteeIds.has(o.student_id));
     if (mode === 'approved') {
       return menteeOds.filter((o) =>
-        ['mentor_approved', 'ahod_approved', 'hod_approved'].includes(o.status),
+        Boolean(o.mentor_approved_at) || ['pending_ahod', 'pending_hod', 'hod_approved'].includes(o.status),
       );
     }
     if (mode === 'rejected') return menteeOds.filter((o) => o.status === 'rejected');
@@ -753,10 +753,10 @@ export function MentorRecordsPage({
                 key={od.id}
                 od={od}
                 actions={
-                  mode === 'approved' && od.status === 'hod_approved' ? (
+                  mode === 'approved' && od.status === 'pending_ahod' && od.application_category === 'advance' ? (
                     <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
                       <XCircle className="mr-1 h-3.5 w-3.5" />
-                      Revoke Pass
+                      Withdraw Approval
                     </Button>
                   ) : undefined
                 }

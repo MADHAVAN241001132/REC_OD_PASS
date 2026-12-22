@@ -101,11 +101,24 @@ export function ReviewerTimeline({ od }: { od: OdApplication }) {
     ? [
         {
           key: 'event_head',
-          designation: 'Event Head',
+          designation: 'Event Head Submission',
           reviewerName: names?.eventHeadName ?? 'Event Head',
           status: 'completed',
-          timestamp: od.created_at,
-          remarks: 'Consolidated Event OD Submitted to HOD',
+          timestamp: od.event_head_verified_at ?? od.created_at,
+          remarks: 'Submitted Event Group OD to AHOD',
+        },
+        {
+          key: 'ahod',
+          designation: 'AHOD Approval',
+          reviewerName: names?.ahodName ?? null,
+          unassignedWarning: !names?.ahodName && od.status === 'pending_ahod',
+          status: resolveStatus(
+            Boolean(od.ahod_approved_at),
+            od.status === 'pending_ahod' || od.status === 'pending_department',
+            od.status === 'rejected' && od.rejected_role === 'ahod',
+          ),
+          timestamp: od.ahod_approved_at ?? (od.rejected_role === 'ahod' ? od.rejected_at : null),
+          remarks: od.rejected_role === 'ahod' ? od.rejection_reason : od.ahod_remarks,
         },
         {
           key: 'hod',

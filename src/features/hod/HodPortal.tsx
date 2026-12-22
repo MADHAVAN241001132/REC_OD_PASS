@@ -54,7 +54,7 @@ import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { computePassValidity } from '@/utils/passValidity';
 import { generateDigitalPassPdf } from '@/utils/pdfPass';
-import { extractErrorMessage } from '@/lib/utils';
+import { extractErrorMessage, getISTParts } from '@/lib/utils';
 import type { OdApplication, OdPass } from '@/types/domain';
 
 export function HodDashboard() {
@@ -275,7 +275,7 @@ export function HodPendingApprovalsPage() {
   const scopedPending = useMemo(
     () =>
       (pendingQuery.data ?? []).filter(
-        (o) => !hodDeptId || o.department_id === hodDeptId,
+        (o) => o.od_type !== 'event' && (!hodDeptId || o.department_id === hodDeptId),
       ),
     [pendingQuery.data, hodDeptId],
   );
@@ -604,21 +604,6 @@ export function HodApprovedAndRevokedPage({
   const [revokeReason, setRevokeReason] = useState('');
   const [revoking, setRevoking] = useState(false);
 
-  const revLimitQuery = useQuery({
-    queryKey: ['hod-revocation-limit'],
-    enabled: mode === 'approved' && isSupabaseConfigured,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from('system_settings')
-        .select('value')
-        .eq('key', 'hod_revocation_limit_hours')
-        .maybeSingle();
-      const raw = data?.value;
-      return typeof raw === 'number' ? raw : Number(String(raw ?? '24').replace(/"/g, '')) || 24;
-    },
-  });
-  const revLimitHours = revLimitQuery.data ?? 24;
-
   const odQuery = useQuery({
     queryKey: ['hod-records', mode, hodDeptId],
     enabled: isSupabaseConfigured,
@@ -690,10 +675,8 @@ export function HodApprovedAndRevokedPage({
         <ResponsiveCardGrid variant="detail">
           {filteredRecords.map((od) => {
             if (!od.pass) return <ODApplicationCard key={od.id} od={od} />;
-            const approvedAtMs = od.hod_approved_at ? new Date(od.hod_approved_at).getTime() : null;
-            const deadlineMs = approvedAtMs ? approvedAtMs + revLimitHours * 3600 * 1000 : null;
-            const remainingMs = deadlineMs ? deadlineMs - Date.now() : null;
-            const canRevoke = remainingMs === null || remainingMs > 0;
+            const { dateStr: todayIST } = getISTParts();
+            const canRevoke = od.start_date > todayIST;
             return (
               <div key={od.id} className="space-y-1.5">
                 <DigitalPassCard
@@ -701,13 +684,11 @@ export function HodApprovedAndRevokedPage({
                   onDownloadPdf={() => void generateDigitalPassPdf(od.pass!)}
                   onRevoke={canRevoke ? () => setRevokePassTarget(od.pass!) : undefined}
                 />
-                {deadlineMs && (
-                  <p className={`text-[11px] px-1 font-semibold ${canRevoke ? 'text-[#B78103]' : 'text-text-muted'}`}>
-                    {canRevoke
-                      ? `HOD revocation window: ${Math.max(1, Math.ceil((remainingMs ?? 0) / 3600000))}h remaining (until ${new Date(deadlineMs).toLocaleString('en-IN')})`
-                      : `HOD revocation window expired (${revLimitHours}h limit)`}
-                  </p>
-                )}
+                <p className={`text-[11px] px-1 font-semibold ${canRevoke ? 'text-[#B78103]' : 'text-text-muted'}`}>
+                  {canRevoke
+                    ? `HOD revocation allowed until 11:59 PM IST on the day before ${od.start_date}`
+                    : `HOD revocation locked (OD date ${od.start_date} reached)`}
+                </p>
               </div>
             );
           })}

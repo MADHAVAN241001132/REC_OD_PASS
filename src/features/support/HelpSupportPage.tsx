@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   Clock,
+  Eye,
   FileUp,
   LifeBuoy,
   MessageSquare,
@@ -126,6 +127,7 @@ export function HelpSupportPage() {
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
   const [files, setFiles] = useState<File[]>([]);
+  const [previewFile, setPreviewFile] = useState<{ name: string; url: string; type: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [replyFiles, setReplyFiles] = useState<File[]>([]);
@@ -201,9 +203,12 @@ export function HelpSupportPage() {
       });
       if (error) throw error;
       toast.success(`Support ticket ${(data as { ticket_no: string }).ticket_no} created.`);
+      setCategory(CATEGORIES[0]);
+      setPriority('normal');
       setSubject('');
       setDescription('');
       setFiles([]);
+      setPreviewFile(null);
       setCreateOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['my-support-tickets', user.id] });
     } catch (err) {
@@ -428,25 +433,81 @@ export function HelpSupportPage() {
                   className="hidden"
                   onChange={(e) => {
                     const picked = Array.from(e.target.files ?? []);
-                    setFiles((prev) => [...prev, ...picked]);
+                    const valid = picked.filter((f) => {
+                      const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
+                      if (!['png', 'jpg', 'jpeg', 'pdf', 'docx', 'xlsx', 'csv'].includes(ext)) {
+                        toast.error(`Unsupported file type: ${f.name}`);
+                        return false;
+                      }
+                      if (f.size > 10 * 1024 * 1024) {
+                        toast.error(`${f.name} exceeds the 10 MB limit.`);
+                        return false;
+                      }
+                      return true;
+                    });
+                    setFiles((prev) => [...prev, ...valid]);
+                    e.target.value = '';
                   }}
                 />
               </label>
               {files.length > 0 && (
-                <div className="mt-2 space-y-1">
+                <div className="mt-2 space-y-1.5">
                   {files.map((f, idx) => (
                     <div
                       key={`${f.name}-${idx}`}
-                      className="flex items-center justify-between rounded-lg bg-surface-subtle px-3 py-1.5 text-xs"
+                      className="flex items-center justify-between gap-2 rounded-lg bg-surface-subtle border border-border/50 px-3 py-2 text-xs"
                     >
-                      <span className="truncate">{f.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
-                        className="text-red-600 hover:text-red-800"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="min-w-0 flex-1">
+                        <span className="font-semibold truncate block">{f.name}</span>
+                        <span className="text-[10px] text-text-muted">
+                          {Math.max(1, Math.round(f.size / 1024))} KB • Ready to upload
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {(f.type.startsWith('image/') || f.type === 'application/pdf') && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-[11px]"
+                            onClick={() =>
+                              setPreviewFile({
+                                name: f.name,
+                                url: URL.createObjectURL(f),
+                                type: f.type,
+                              })
+                            }
+                          >
+                            <Eye className="h-3 w-3" />
+                            Preview
+                          </Button>
+                        )}
+                        <label className="inline-flex cursor-pointer items-center rounded-md border border-border bg-white px-2 h-7 text-[11px] font-semibold hover:bg-surface-subtle">
+                          Replace
+                          <input
+                            type="file"
+                            accept=".png,.jpg,.jpeg,.pdf,.docx,.xlsx,.csv"
+                            className="hidden"
+                            onChange={(e) => {
+                              const rep = e.target.files?.[0];
+                              if (!rep) return;
+                              if (rep.size > 10 * 1024 * 1024) {
+                                toast.error(`${rep.name} exceeds 10 MB.`);
+                                return;
+                              }
+                              setFiles((prev) => prev.map((item, i) => (i === idx ? rep : item)));
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1 text-red-600 hover:text-red-800"
+                          title="Remove attachment"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -611,6 +672,34 @@ export function HelpSupportPage() {
           await queryClient.invalidateQueries({ queryKey: ['my-support-tickets', user.id] });
         }}
       />
+      <Dialog
+        open={Boolean(previewFile)}
+        onOpenChange={(o) => {
+          if (!o && previewFile) {
+            URL.revokeObjectURL(previewFile.url);
+            setPreviewFile(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{previewFile?.name}</DialogTitle>
+          </DialogHeader>
+          {previewFile?.type.startsWith('image/') ? (
+            <img
+              src={previewFile.url}
+              alt={previewFile.name}
+              className="w-full max-h-[65vh] object-contain rounded-lg bg-surface-subtle"
+            />
+          ) : previewFile ? (
+            <iframe
+              src={previewFile.url}
+              title={previewFile.name}
+              className="w-full h-[65vh] rounded-lg border border-border"
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }

@@ -6,6 +6,26 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+const HONORIFIC_RE = /^(mr|mrs|ms|miss|dr|prof|sri|smt)\.?$/i;
+
+export function getAvatarInitials(fullName: string | null | undefined): string {
+  const cleaned = (fullName ?? '').trim();
+  if (!cleaned) return 'U';
+  const parts = cleaned
+    .split(/\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0 && !HONORIFIC_RE.test(p));
+  if (parts.length === 0) {
+    return cleaned.slice(0, 2).toUpperCase();
+  }
+  if (parts.length === 1) {
+    return parts[0]!.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'U';
+  }
+  const first = parts[0]!.replace(/[^a-zA-Z0-9]/g, '').charAt(0);
+  const second = parts[1]!.replace(/[^a-zA-Z0-9]/g, '').charAt(0);
+  return `${first}${second}`.toUpperCase() || 'U';
+}
+
 export function formatTime12h(time24: string | null | undefined): string {
   if (!time24) return '';
   const parts = time24.split(':');

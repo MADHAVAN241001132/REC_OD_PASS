@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown, LogOut, Mail, Shield, User } from 'lucide-react';
 import { ROLE_LABELS } from '@/lib/constants';
-import { cn } from '@/lib/utils';
+import { cn, getAvatarInitials } from '@/lib/utils';
 import type { UserProfile } from '@/types/domain';
 
 export function ProfileDropdown({
@@ -56,7 +56,7 @@ export function ProfileDropdown({
           />
         ) : (
           <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-container text-xs font-bold text-white shrink-0">
-            {user.full_name.slice(0, 2).toUpperCase()}
+            {getAvatarInitials(user.full_name)}
           </span>
         )}
         <div className="hidden md:block text-left min-w-0">

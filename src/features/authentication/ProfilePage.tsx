@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { BellRing, BookOpen, Building2, GraduationCap, Info, KeyRound, Pencil, Phone, Save, ShieldCheck, User, Users, X } from 'lucide-react';
+import { BellRing, BookOpen, Building2, GraduationCap, Info, KeyRound, LifeBuoy, Pencil, Phone, Save, ShieldCheck, User, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
@@ -16,7 +16,7 @@ import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { InstallAppSection } from '@/components/shared/PwaInstallPrompt';
 import { PhoneInput, toNormalizedIndianPhone } from '@/components/shared/PhoneInput';
 import { fetchMyTeachingAssignments } from '@/services/passproofService';
-import { extractErrorMessage } from '@/lib/utils';
+import { extractErrorMessage, getAvatarInitials } from '@/lib/utils';
 
 export function ProfilePage() {
   const { user, refreshProfile } = useAuth();
@@ -142,6 +142,45 @@ export function ProfilePage() {
     queryKey: ['profile-teaching-assignments', user?.id],
     enabled: Boolean(user?.id && !isStudent && hasTeachingRole && isSupabaseConfigured),
     queryFn: fetchMyTeachingAssignments,
+  });
+
+  const staffProfileQuery = useQuery({
+    queryKey: ['profile-staff-meta', user?.id],
+    enabled: Boolean(user?.id && !isStudent && isSupabaseConfigured),
+    queryFn: async () => {
+      const [{ data: fac }, { count: menteeCount }, { data: ciClasses }, { count: eventCount }] = await Promise.all([
+        supabase
+          .from('faculty')
+          .select('staff_id, designation, departments(name, code)')
+          .eq('user_id', user!.id)
+          .maybeSingle(),
+        supabase
+          .from('mentor_assignments')
+          .select('id', { count: 'exact', head: true })
+          .eq('mentor_user_id', user!.id)
+          .eq('is_active', true),
+        supabase
+          .from('class_admin_assignments')
+          .select('classes(display_name, year_of_study, section)')
+          .eq('admin_user_id', user!.id)
+          .eq('is_active', true),
+        supabase
+          .from('events')
+          .select('id', { count: 'exact', head: true })
+          .eq('event_head_id', user!.id),
+      ]);
+      const deptObj = fac?.departments as { name?: string; code?: string } | null;
+      return {
+        staffId: fac?.staff_id ?? null,
+        designation: fac?.designation ?? null,
+        departmentName: deptObj?.name ?? 'Information Technology',
+        menteeCount: menteeCount ?? 0,
+        ciClasses: (ciClasses ?? [])
+          .map((c) => (c.classes as { display_name?: string } | null)?.display_name)
+          .filter(Boolean) as string[],
+        eventCount: eventCount ?? 0,
+      };
+    },
   });
 
   if (!user) return null;
@@ -294,7 +333,7 @@ export function ProfilePage() {
                   />
                 ) : (
                   <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary-container text-base font-extrabold text-white">
-                    {user.full_name.slice(0, 2).toUpperCase()}
+                    {getAvatarInitials(user.full_name)}
                   </span>
                 )}
                 <div>
@@ -500,7 +539,7 @@ export function ProfilePage() {
                     <div key={auth.roleTitle} className="rounded-xl border border-border-subtle bg-surface-container-low p-3 space-y-1.5">
                       <div className="flex items-center gap-2.5">
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-container text-xs font-bold text-white">
-                          {displayName.slice(0, 2).toUpperCase()}
+                          {getAvatarInitials(displayName)}
                         </span>
                         <div className="min-w-0">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-[#681B91] block">
@@ -532,7 +571,7 @@ export function ProfilePage() {
                     <div key={`${eh.user_id}-${idx}`} className="rounded-xl border border-[#E7B4FF] bg-[#FBF7FE] p-3 space-y-1.5">
                       <div className="flex items-center gap-2.5">
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B78103] text-xs font-bold text-white">
-                          {eh.name.slice(0, 2).toUpperCase()}
+                          {getAvatarInitials(eh.name)}
                         </span>
                         <div className="min-w-0">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-[#B78103] block">
@@ -596,6 +635,112 @@ export function ProfilePage() {
               )}
             </div>
           </>
+        )}
+
+        {/* Staff-Only Right Column: Professional Designation, Roles & Responsibilities */}
+        {!isStudent && (
+          <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4 flex flex-col justify-between">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <GraduationCap className="h-4 w-4 text-primary-container" />
+                  <h3 className="text-sm font-bold text-text-primary">
+                    Professional Details &amp; Responsibilities
+                  </h3>
+                </div>
+                <Badge variant="gold">{ROLE_LABELS[user.role]}</Badge>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Staff ID</span>
+                  <span className="font-mono font-bold text-primary-container">
+                    {staffProfileQuery.data?.staffId || (isAdmin ? 'ADMIN' : 'Not Assigned')}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Designation</span>
+                  <span className="font-bold text-text-primary">
+                    {staffProfileQuery.data?.designation || (isAdmin ? 'System Administrator' : 'Not Configured')}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-surface-container-low p-2.5 sm:col-span-2">
+                  <span className="text-[10px] uppercase text-text-muted block">Department</span>
+                  <span className="font-semibold text-text-primary">
+                    {staffProfileQuery.data?.departmentName || 'Information Technology'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block">
+                  Assigned System Roles ({user.roles.length})
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {user.roles.map((r) => (
+                    <Badge
+                      key={r.role}
+                      variant={r.role === user.role ? 'approved' : 'lavender'}
+                    >
+                      {ROLE_LABELS[r.role]}
+                      {r.role === user.role ? ' (Active)' : ''}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-border-subtle bg-surface-container-low p-3 space-y-1.5 text-xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#681B91] block">
+                  Active Academic Responsibilities
+                </span>
+                {staffProfileQuery.isError ? (
+                  <p className="text-red-700">Unable to load responsibility summary.</p>
+                ) : (
+                  <ul className="space-y-1 text-text-primary">
+                    {hasTeachingRole && teachingQuery.data && (
+                      <li>• Teaching Assignments: <strong>{teachingQuery.data.length}</strong> mapped session(s)</li>
+                    )}
+                    {user.roles.some((r) => r.role === 'class_incharge') && (
+                      <li>
+                        • Class Incharge: <strong>{staffProfileQuery.data?.ciClasses.join(', ') || 'Assigned Class'}</strong>
+                      </li>
+                    )}
+                    {user.roles.some((r) => r.role === 'mentor') && (
+                      <li>
+                        • Assigned Mentees: <strong>{staffProfileQuery.data?.menteeCount ?? 0}</strong> student(s)
+                      </li>
+                    )}
+                    {user.roles.some((r) => r.role === 'event_head') && (
+                      <li>
+                        • Managed Events: <strong>{staffProfileQuery.data?.eventCount ?? 0}</strong> event(s)
+                      </li>
+                    )}
+                    {user.roles.some((r) => r.role === 'ahod' || r.role === 'hod') && (
+                      <li>• Department Authority: <strong>Information Technology Approval Oversight</strong></li>
+                    )}
+                    {isAdmin && (
+                      <li>• System Administration: <strong>IT Users, Academic Setup, Support &amp; Audit Control</strong></li>
+                    )}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border-subtle">
+              <Link to="/support">
+                <Button variant="outline" size="sm">
+                  <LifeBuoy className="h-4 w-4" />
+                  Help &amp; Support
+                </Button>
+              </Link>
+              <Link to="/change-password">
+                <Button variant="outline" size="sm">
+                  <KeyRound className="h-4 w-4" />
+                  Change Password
+                </Button>
+              </Link>
+            </div>
+          </div>
         )}
 
         {/* Faculty & Staff: My Teaching Assignments (Req 10) */}
