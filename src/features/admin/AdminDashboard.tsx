@@ -35,6 +35,7 @@ import {
   StatCard,
 } from '@/components/shared/cards';
 import { Input } from '@/components/ui/input';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage } from '@/lib/utils';
 
@@ -137,6 +138,14 @@ export function AdminDashboard() {
   return (
     <AppShell title="Admin Dashboard">
       <div className="space-y-6">
+        <PageHeaderBanner
+          title="Institution Administration"
+          description="Manage users, academic configurations, timetables, and institutional operations."
+          roleLabel="Administrator Control Centre"
+          icon={ShieldCheck}
+          variant="dashboard"
+          metrics={[{ label: 'Active Users', value: s?.totalUsers ?? 0 }]}
+        />
         {/* Top Metrics */}
         {statsQuery.isLoading ? (
           <CardSkeleton count={4} />

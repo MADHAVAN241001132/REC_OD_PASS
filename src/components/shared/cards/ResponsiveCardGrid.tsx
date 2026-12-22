@@ -14,7 +14,7 @@ const variantClasses: Record<NonNullable<ResponsiveCardGridProps['variant']>, st
   feature:
     'grid grid-cols-1 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4',
   detail:
-    'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4',
+    'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 items-start gap-3.5 sm:gap-4',
   metrics:
     'grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4',
 };

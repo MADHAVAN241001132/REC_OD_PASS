@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { RefreshCw } from 'lucide-react';
+import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -63,6 +63,8 @@ export function StudentRecordsPage() {
     statuses: initialStatuses,
   });
   const [reapplyTarget, setReapplyTarget] = useState<OdApplication | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<OdApplication | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [detailTarget, setDetailTarget] = useState<OdApplication | null>(null);
   const [reapplyReason, setReapplyReason] = useState('');
   const [reapplying, setReapplying] = useState(false);
@@ -110,6 +112,25 @@ export function StudentRecordsPage() {
     }
   };
 
+  const handleCancelUnapproved = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const { error } = await supabase.rpc('student_cancel_od_record', {
+        p_od_record_id: deleteTarget.id,
+        p_reason: 'Cancelled by student before review',
+      });
+      if (error) throw error;
+      toast.success('OD application cancelled and removed from reviewer queues.');
+      setDeleteTarget(null);
+      await queryClient.invalidateQueries({ queryKey: ['student-ods'] });
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <AppShell
       title="My OD Records"
@@ -137,6 +158,15 @@ export function StudentRecordsPage() {
           <ResponsiveCardGrid variant="detail">
             {filtered.map((od) => {
               const attemptsLeft = Math.max(0, MAX_REAPPLY_ATTEMPTS - od.reapply_count);
+              const isEditableUnapproved =
+                od.od_type === 'individual' &&
+                (od.status === 'pending_class_incharge' || od.status === 'pending_event_head') &&
+                !od.class_incharge_approved_at &&
+                !od.mentor_approved_at &&
+                !od.event_head_verified_at &&
+                !od.ahod_approved_at &&
+                !od.hod_approved_at &&
+                (od.approvals?.length ?? 0) === 0;
               return (
                 <ODApplicationCard
                   key={od.id}
@@ -144,6 +174,24 @@ export function StudentRecordsPage() {
                   onViewDetails={() => setDetailTarget(od)}
                   actions={
                     <>
+                      {isEditableUnapproved && (
+                        <>
+                          <Link to={`/student/apply?editId=${od.id}`}>
+                            <Button size="sm" variant="outline">
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                          </Link>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            onClick={() => setDeleteTarget(od)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </Button>
+                        </>
+                      )}
                       {od.status === 'rejected' &&
                         (attemptsLeft > 0 ? (
                           <Button
@@ -175,6 +223,27 @@ export function StudentRecordsPage() {
           </ResponsiveCardGrid>
         )}
       </div>
+
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Unapproved OD Application</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to cancel and remove &ldquo;{deleteTarget?.event_or_activity_name}&rdquo;?
+              This action is audited and removes the request from reviewer queues.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+              Keep Application
+            </Button>
+            <Button type="button" variant="destructive" size="sm" onClick={() => void handleCancelUnapproved()} disabled={deleting}>
+              <Trash2 className="h-3.5 w-3.5" />
+              {deleting ? 'Cancelling...' : 'Confirm Delete'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(reapplyTarget)} onOpenChange={(o) => !o && setReapplyTarget(null)}>
         <DialogContent>

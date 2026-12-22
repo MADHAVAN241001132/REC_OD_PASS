@@ -9,7 +9,6 @@ import {
   CheckSquare,
   ClipboardList,
   Layers,
-  Pencil,
   ShieldAlert,
   User,
   UserCheck,
@@ -47,8 +46,8 @@ import {
   EMPTY_FILTERS,
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
-import { EditStudentModal, type EditableStudentRecord } from '@/components/shared/EditStudentModal';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -143,6 +142,14 @@ export function MentorDashboard() {
   return (
     <AppShell title="Mentor Dashboard">
       <div className="space-y-6">
+        <PageHeaderBanner
+          title="Mentee Management Centre"
+          description="Monitor assigned mentees, review forwarded OD requests, and track mentee attendance history."
+          roleLabel="Mentor Portal"
+          icon={UserCheck}
+          variant="dashboard"
+          metrics={[{ label: 'Assigned Mentees', value: menteeIds.size }]}
+        />
         {(menteesQuery.isError || groupsQuery.isError) && (
           <ErrorStateCard
             message={extractErrorMessage(menteesQuery.error || groupsQuery.error)}
@@ -452,8 +459,6 @@ export function MentorMenteesPage() {
   const menteesQuery = useMyMenteeIds(user?.id);
   const groupsQuery = useMyMentorGroups(user?.id);
   const [menteeSearch, setMenteeSearch] = useState<FilterState>(EMPTY_FILTERS);
-  const [editTarget, setEditTarget] = useState<EditableStudentRecord | null>(null);
-  const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
 
   const filteredMentees = useMemo(() => {
     const q = menteeSearch.search.trim().toLowerCase();
@@ -471,23 +476,6 @@ export function MentorMenteesPage() {
     }
     return list;
   }, [menteesQuery.data, menteeSearch]);
-
-  const handleOpenEditMentee = async (studentId: string) => {
-    setLoadingEditId(studentId);
-    try {
-      const { data, error } = await supabase
-        .from('students')
-        .select('*')
-        .eq('id', studentId)
-        .single();
-      if (error) throw error;
-      setEditTarget(data as EditableStudentRecord);
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    } finally {
-      setLoadingEditId(null);
-    }
-  };
 
   return (
     <AppShell
@@ -574,29 +562,11 @@ export function MentorMenteesPage() {
                     >
                       View Mentee OD History →
                     </Link>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={loadingEditId === m.student_id}
-                      onClick={() => void handleOpenEditMentee(m.student_id)}
-                      className="h-7 px-2.5 text-[11px]"
-                    >
-                      <Pencil className="h-3 w-3" />
-                      {loadingEditId === m.student_id ? 'Loading...' : 'Edit Details'}
-                    </Button>
                   </div>
                 </div>
               ))}
             </ResponsiveCardGrid>
           )}
-          <EditStudentModal
-            student={editTarget}
-            roleScope="mentor"
-            open={Boolean(editTarget)}
-            onOpenChange={(o) => !o && setEditTarget(null)}
-            onSaved={() => void menteesQuery.refetch()}
-          />
         </section>
       </div>
     </AppShell>

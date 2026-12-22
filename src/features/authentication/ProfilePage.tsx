@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { BellRing, BookOpen, Building2, KeyRound, Pencil, Phone, Save, ShieldCheck, Users, X } from 'lucide-react';
+import { BellRing, BookOpen, Building2, GraduationCap, Info, KeyRound, Pencil, Phone, Save, ShieldCheck, User, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
@@ -12,8 +12,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { AvatarUploadCard } from '@/components/shared/AvatarUploadCard';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { InstallAppSection } from '@/components/shared/PwaInstallPrompt';
 import { PhoneInput, toNormalizedIndianPhone } from '@/components/shared/PhoneInput';
+import { fetchMyTeachingAssignments } from '@/services/passproofService';
 import { extractErrorMessage } from '@/lib/utils';
 
 export function ProfilePage() {
@@ -32,6 +34,12 @@ export function ProfilePage() {
   );
 
   const isStudent = user?.role === 'student';
+  const isAdmin = user?.role === 'admin';
+  const hasTeachingRole = Boolean(
+    user?.roles.some((r) =>
+      ['faculty', 'class_incharge', 'mentor', 'ahod', 'hod', 'event_head'].includes(r.role),
+    ),
+  );
 
   const studentAcademicQuery = useQuery({
     queryKey: ['profile-student-academic', user?.id],
@@ -128,6 +136,12 @@ export function ProfilePage() {
         .maybeSingle();
       return data as { staff_id?: string; designation?: string; departments?: { name?: string } | null } | null;
     },
+  });
+
+  const teachingQuery = useQuery({
+    queryKey: ['profile-teaching-assignments', user?.id],
+    enabled: Boolean(user?.id && !isStudent && hasTeachingRole && isSupabaseConfigured),
+    queryFn: fetchMyTeachingAssignments,
   });
 
   if (!user) return null;
@@ -251,19 +265,47 @@ export function ProfilePage() {
 
   return (
     <AppShell title="My Profile & Security">
+      <div className="space-y-4">
+        <PageHeaderBanner
+          title={user.full_name}
+          description="Institutional profile, academic assignments, password security, and notification preferences."
+          roleLabel={`${ROLE_LABELS[user.role]} Profile`}
+          icon={User}
+          variant="compact"
+        />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Identity & Profile Photo Card */}
         <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4">
           <div className="flex items-start justify-between gap-3 flex-wrap">
-            <AvatarUploadCard
-              userId={user.id}
-              fullName={user.full_name}
-              avatarUrl={user.avatar_url}
-              onUpdated={refreshProfile}
-            />
+            {isAdmin ? (
+              <AvatarUploadCard
+                userId={user.id}
+                fullName={user.full_name}
+                avatarUrl={user.avatar_url}
+                onUpdated={refreshProfile}
+              />
+            ) : (
+              <div className="flex items-center gap-3">
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.full_name}
+                    className="h-14 w-14 rounded-full object-cover border-2 border-[#E9B949]"
+                  />
+                ) : (
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary-container text-base font-extrabold text-white">
+                    {user.full_name.slice(0, 2).toUpperCase()}
+                  </span>
+                )}
+                <div>
+                  <p className="text-sm font-extrabold text-text-primary">{user.full_name}</p>
+                  <p className="text-[11px] text-text-muted">{ROLE_LABELS[user.role]}</p>
+                </div>
+              </div>
+            )}
             <div className="flex items-center gap-2">
               <Badge variant="lavender">{ROLE_LABELS[user.role]}</Badge>
-              {!editingProfile && (
+              {isAdmin && !editingProfile && (
                 <Button
                   type="button"
                   size="sm"
@@ -282,7 +324,14 @@ export function ProfilePage() {
             </div>
           </div>
 
-          {editingProfile && (
+          {!isAdmin && (
+            <div className="rounded-lg border border-[#E7B4FF]/70 bg-[#FBF7FE] px-3 py-2 text-[11px] font-medium text-[#681B91] flex items-center gap-2">
+              <Info className="h-3.5 w-3.5 shrink-0" />
+              <span>Contact the administrator to update your profile information.</span>
+            </div>
+          )}
+
+          {isAdmin && editingProfile && (
             <form onSubmit={handleSaveProfile} className="rounded-xl border border-[#E7B4FF] bg-[#FBF7FE] p-3.5 space-y-3">
               <div className="space-y-1">
                 <Label htmlFor="edit-profile-name">Full Name</Label>
@@ -549,6 +598,64 @@ export function ProfilePage() {
           </>
         )}
 
+        {/* Faculty & Staff: My Teaching Assignments (Req 10) */}
+        {!isStudent && hasTeachingRole && (
+          <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3 lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="h-4 w-4 text-primary-container" />
+                <h3 className="text-sm font-bold text-text-primary">My Teaching Assignments</h3>
+              </div>
+              {teachingQuery.data && teachingQuery.data.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <Badge variant="lavender">
+                    {new Set(teachingQuery.data.map((t) => t.subject_code)).size} Subjects
+                  </Badge>
+                  <Badge variant="gold">
+                    {new Set(teachingQuery.data.map((t) => t.class_name || t.section || 'Class')).size} Classes
+                  </Badge>
+                  <Badge variant="muted">
+                    {new Set(teachingQuery.data.map((t) => t.teaching_group)).size} Teaching Groups
+                  </Badge>
+                </div>
+              )}
+            </div>
+            {teachingQuery.isLoading ? (
+              <p className="text-xs text-text-muted">Loading teaching assignments...</p>
+            ) : (teachingQuery.data ?? []).length === 0 ? (
+              <p className="text-xs text-text-muted">No active subject teaching assignments mapped for your Staff ID.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {(teachingQuery.data ?? []).map((ta, idx) => (
+                  <div
+                    key={`${ta.subject_code}-${ta.teaching_group}-${ta.class_name || ''}-${idx}`}
+                    className="rounded-xl border border-border-subtle bg-surface-container-low p-3.5 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-primary-container">{ta.subject_code}</span>
+                      <div className="flex items-center gap-1">
+                        <Badge variant="gold">{ta.subject_type}</Badge>
+                        <Badge variant="lavender">{ta.teaching_group}</Badge>
+                      </div>
+                    </div>
+                    <p className="font-bold text-text-primary">{ta.subject_name}</p>
+                    <p className="text-[11px] text-text-muted">{ta.department_name}</p>
+                    <p className="text-[11px] font-semibold text-text-primary">
+                      {ta.academic_year_label} • {ta.year_of_study ? `Year ${ta.year_of_study} • ` : ''}
+                      {ta.semester_label || `Sem ${ta.semester_number}`}
+                    </p>
+                    {(ta.class_name || ta.section) && (
+                      <p className="text-[11px] text-text-muted">
+                        Class: {ta.class_name || `Sec ${ta.section}`}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Phone OTP Verification Card */}
         <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3">
           <div className="flex items-center justify-between">
@@ -609,6 +716,7 @@ export function ProfilePage() {
 
         {/* Install App & iOS Guide */}
         <InstallAppSection />
+      </div>
       </div>
     </AppShell>
   );

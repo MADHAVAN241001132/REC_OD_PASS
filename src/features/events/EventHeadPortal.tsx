@@ -63,7 +63,8 @@ import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
 import type { OdApplication } from '@/types/domain';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
-import { extractErrorMessage, getISTParts } from '@/lib/utils';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { compareStudentAttendanceOrder, extractErrorMessage, getISTParts } from '@/lib/utils';
 
 export function EventHeadDashboard() {
   const { user } = useAuth();
@@ -93,6 +94,14 @@ export function EventHeadDashboard() {
   return (
     <AppShell title="Event Head Dashboard">
       <div className="space-y-6">
+        <PageHeaderBanner
+          title="Event Management Centre"
+          description="Create events, manage participants, and coordinate group & retrospective OD approvals."
+          roleLabel="Event Head Portal"
+          icon={Sparkles}
+          variant="dashboard"
+          metrics={[{ label: 'Active Events', value: events.length }]}
+        />
         <ResponsiveCardGrid variant="metrics">
           <StatCard label="My Events" value={events.length} icon={Sparkles} />
           <StatCard
@@ -607,22 +616,29 @@ export function ManageEventParticipantsPage() {
       .filter((p) => (p.registration_status ?? 'registered') === 'registered')
       .map((p) => p.student_id),
   );
-  const filteredRoster = (participantsQuery.data ?? []).filter((p) => {
-    const regStatus = p.registration_status ?? 'registered';
-    if (participantFilter === 'active') return regStatus === 'registered';
-    if (participantFilter === 'withdrawn') return regStatus === 'withdrawn';
-    if (participantFilter === 'cancelled') return regStatus === 'cancelled';
-    if (participantFilter === 'self') return p.registration_source !== 'event_head_added';
-    if (participantFilter === 'assigned') return p.registration_source === 'event_head_added';
-    return true;
-  });
+  const filteredRoster = (participantsQuery.data ?? [])
+    .filter((p) => {
+      const regStatus = p.registration_status ?? 'registered';
+      if (participantFilter === 'active') return regStatus === 'registered';
+      if (participantFilter === 'withdrawn') return regStatus === 'withdrawn';
+      if (participantFilter === 'cancelled') return regStatus === 'cancelled';
+      if (participantFilter === 'self') return p.registration_source !== 'event_head_added';
+      if (participantFilter === 'assigned') return p.registration_source === 'event_head_added';
+      return true;
+    })
+    .sort((a, b) => {
+      const sa = a.students as { roll_no?: string } | null;
+      const sb = b.students as { roll_no?: string } | null;
+      return compareStudentAttendanceOrder({ roll_no: sa?.roll_no }, { roll_no: sb?.roll_no });
+    });
   const candidateStudents = (studentsQuery.data ?? [])
     .filter((s) => !existingIds.has(s.id))
     .filter((s) => {
       const q = search.trim().toLowerCase();
       return !q || s.roll_no.toLowerCase().includes(q) || s.full_name.toLowerCase().includes(q);
     })
-    .slice(0, 15);
+    .sort(compareStudentAttendanceOrder)
+    .slice(0, 25);
 
   const handleAddStudents = async (studentIds: string[]) => {
     if (studentIds.length === 0) return;

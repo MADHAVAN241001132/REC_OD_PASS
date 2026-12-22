@@ -7,7 +7,6 @@ import {
   Calendar,
   CheckSquare,
   ClipboardList,
-  Pencil,
   ShieldAlert,
   ShieldCheck,
   User,
@@ -43,7 +42,7 @@ import {
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
-import { EditStudentModal, type EditableStudentRecord } from '@/components/shared/EditStudentModal';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -111,6 +110,14 @@ export function ClassInchargeDashboard() {
   return (
     <AppShell title="Class Incharge Dashboard">
       <div className="space-y-6">
+        <PageHeaderBanner
+          title="Class Management Centre"
+          description="Monitor assigned class students and review Advance OD applications before Mentor forwarding."
+          roleLabel="Class Incharge Portal"
+          icon={CheckSquare}
+          variant="dashboard"
+          metrics={[{ label: 'Pending Approvals', value: pendingQueue.length }]}
+        />
         {cls && (
           <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -414,7 +421,6 @@ export function ClassInchargeStudentsPage() {
     departments?: { name?: string };
   } | null;
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
-  const [editTarget, setEditTarget] = useState<EditableStudentRecord | null>(null);
 
   const studentsQuery = useQuery({
     queryKey: ['ci-class-students', cls?.id],
@@ -476,31 +482,10 @@ export function ClassInchargeStudentsPage() {
         ) : (
           <ResponsiveCardGrid variant="detail">
             {filteredStudents.map((st) => (
-              <StudentCard
-                key={st.id}
-                student={st}
-                actions={
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setEditTarget(st)}
-                    className="w-full text-xs"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit Student Details
-                  </Button>
-                }
-              />
+              <StudentCard key={st.id} student={st} />
             ))}
           </ResponsiveCardGrid>
         )}
-        <EditStudentModal
-          student={editTarget}
-          roleScope="class_incharge"
-          open={Boolean(editTarget)}
-          onOpenChange={(o) => !o && setEditTarget(null)}
-        />
       </div>
     </AppShell>
   );

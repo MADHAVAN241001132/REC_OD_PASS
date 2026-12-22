@@ -75,18 +75,8 @@ export function ChangePasswordPage() {
       const { error } = await supabase.auth.updateUser({ password: values.newPassword });
       if (error) throw error;
 
-      const { error: profileErr } = await supabase
-        .from('profiles')
-        .update({ must_change_password: false, activated_at: new Date().toISOString() })
-        .eq('id', activeUserId);
-      if (profileErr) throw profileErr;
-
-      await supabase
-        .from('account_security_settings')
-        .upsert({
-          user_id: activeUserId,
-          last_password_changed_at: new Date().toISOString(),
-        });
+      const { error: completeErr } = await supabase.rpc('complete_first_login_password_change');
+      if (completeErr) throw completeErr;
 
       await refreshProfile();
       if (user?.role) {

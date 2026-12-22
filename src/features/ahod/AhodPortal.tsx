@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   CheckSquare,
   GraduationCap,
-  Pencil,
   ShieldAlert,
   ShieldCheck,
   User,
@@ -44,7 +43,7 @@ import {
   type FilterState,
 } from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
-import { EditStudentModal, type EditableStudentRecord } from '@/components/shared/EditStudentModal';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -72,6 +71,14 @@ export function AhodDashboard() {
   return (
     <AppShell title="AHOD Dashboard">
       <div className="space-y-6">
+        <PageHeaderBanner
+          title="Department OD Review Centre"
+          description="Review Advance, Retrospective, and Event Head group OD requests and forward eligible applications to HOD."
+          roleLabel="AHOD Portal"
+          icon={ShieldCheck}
+          variant="dashboard"
+          metrics={[{ label: 'Awaiting Review', value: pending.length }]}
+        />
         <ResponsiveCardGrid variant="metrics">
           <StatCard label="Pending AHOD Review" value={pending.length} icon={CheckSquare} accentTone="gold" />
           <StatCard label="Advance Queue" value={pending.filter((o) => o.application_category !== 'retrospective').length} icon={ShieldCheck} />
@@ -296,7 +303,7 @@ export function AhodListPage({
                   key={od.id}
                   od={od}
                   mode="ahod"
-                  proofViewed={prb.isProofViewed(od)}
+                  proofViewed={od.od_type === 'event' || prb.isProofViewed(od)}
                   selectable
                   selected={Boolean(prb.selectedIds[od.id])}
                   onSelectChange={(c) => prb.toggleSelect(od.id, c)}
@@ -386,7 +393,6 @@ export function AhodStudentsPage() {
   const ahodDeptId = ahodRole?.department_id ?? undefined;
   const ahodDeptName = ahodRole?.department_name ?? undefined;
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
-  const [editTarget, setEditTarget] = useState<EditableStudentRecord | null>(null);
   const studentsQuery = useQuery({
     queryKey: ['ahod-students', ahodDeptId],
     enabled: isSupabaseConfigured,
@@ -436,31 +442,10 @@ export function AhodStudentsPage() {
         ) : (
           <ResponsiveCardGrid variant="detail">
             {filteredStudents.slice(0, 90).map((st) => (
-              <StudentCard
-                key={st.id}
-                student={st}
-                actions={
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setEditTarget(st)}
-                    className="w-full text-xs"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit Student Details
-                  </Button>
-                }
-              />
+              <StudentCard key={st.id} student={st} />
             ))}
           </ResponsiveCardGrid>
         )}
-        <EditStudentModal
-          student={editTarget}
-          roleScope="ahod"
-          open={Boolean(editTarget)}
-          onOpenChange={(o) => !o && setEditTarget(null)}
-        />
       </div>
     </AppShell>
   );

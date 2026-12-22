@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { compareStudentAttendanceOrder } from '@/lib/utils';
 import type {
   AcademicClass,
   AcademicYear,
@@ -80,11 +81,32 @@ export async function fetchStudentsList(departmentId?: string): Promise<StudentR
   if (departmentId) q = q.eq('department_id', departmentId);
   const { data, error } = await q;
   if (error) throw error;
-  return (data ?? []).map((row) => ({
+  const list = (data ?? []).map((row) => ({
     ...(row as StudentRecord),
     department_name: (row as { departments?: { name?: string } }).departments?.name,
     class_name: (row as { classes?: { display_name?: string } }).classes?.display_name,
   }));
+  return list.sort(compareStudentAttendanceOrder);
+}
+
+export interface FacultyTeachingAssignment {
+  subject_code: string;
+  subject_name: string;
+  department_name: string;
+  year_of_study: number | null;
+  semester_number: number | null;
+  semester_label: string;
+  class_name: string | null;
+  section: string | null;
+  teaching_group: string;
+  subject_type: string;
+  academic_year_label: string;
+}
+
+export async function fetchMyTeachingAssignments(): Promise<FacultyTeachingAssignment[]> {
+  const { data, error } = await supabase.rpc('get_my_teaching_assignments');
+  if (error) throw error;
+  return (data ?? []) as FacultyTeachingAssignment[];
 }
 
 export async function fetchSubjectsList(): Promise<Subject[]> {

@@ -43,6 +43,7 @@ import {
 } from '@/components/shared/AdvancedFilters';
 import { QrScannerCard } from '@/features/verification/QrScannerCard';
 import { WeeklyTimetableGrid } from '@/components/shared/WeeklyTimetableGrid';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
 import {
   fetchFacultyOdNotifications,
@@ -116,6 +117,14 @@ export function FacultyDashboard() {
   return (
     <AppShell title="Faculty Dashboard">
       <div className="space-y-6">
+        <PageHeaderBanner
+          title="Academic and Teaching Overview"
+          description="Manage teaching schedules, view period-specific approved OD students, and monitor class attendance."
+          roleLabel="Faculty Portal"
+          icon={CalendarClock}
+          variant="dashboard"
+          metrics={[{ label: "Today's Classes", value: todayPeriods.length }]}
+        />
         {facQuery.data && (
           <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -129,7 +138,7 @@ export function FacultyDashboard() {
             </div>
             <Badge variant="gold">
               {currentPeriod
-                ? `Current: P${currentPeriod.period_number} (${currentPeriod.subject_code})`
+                ? `Current: ${formatTime12h(currentPeriod.start_time)} – ${formatTime12h(currentPeriod.end_time)} (${currentPeriod.subject_code})`
                 : `Today: ${todayIST} IST`}
             </Badge>
           </div>
@@ -156,8 +165,8 @@ export function FacultyDashboard() {
             badgeVariant={unreadNotifs.length > 0 ? 'pending' : 'approved'}
           />
           <StatCard
-            label="Current Period"
-            value={currentPeriod ? `P${currentPeriod.period_number}` : 'None'}
+            label="Current Session"
+            value={currentPeriod ? `${formatTime12h(currentPeriod.start_time)}` : 'None'}
             icon={Clock}
           />
         </ResponsiveCardGrid>

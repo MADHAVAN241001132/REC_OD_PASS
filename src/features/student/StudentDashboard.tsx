@@ -27,6 +27,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { fetchOdApplications } from '@/services/passproofService';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { computePassValidity } from '@/utils/passValidity';
 import { generateDigitalPassPdf } from '@/utils/pdfPass';
@@ -132,6 +133,14 @@ export function StudentDashboard() {
   return (
     <AppShell title="Student Dashboard">
       <div className="space-y-6">
+        <PageHeaderBanner
+          title={`Welcome Back, ${st?.full_name || user?.full_name || 'Student'}`}
+          description="Manage your OD applications, digital passes, timetables, and upcoming institutional events."
+          roleLabel="Student Portal"
+          icon={ShieldCheck}
+          variant="dashboard"
+          metrics={[{ label: 'Approved OD Passes', value: passes.length }]}
+        />
         {/* Stitch Student Profile Header Card */}
         {st && (
           <div className="rounded-xl border border-border-subtle bg-surface-white shadow-rec-card overflow-hidden">

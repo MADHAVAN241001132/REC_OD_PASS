@@ -24,6 +24,9 @@ import { extractErrorMessage, formatDateReadable, formatTime12h } from '@/lib/ut
 export function StudentEventsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [eventSearch, setEventSearch] = useState('');
+  const [eventStatusFilter, setEventStatusFilter] = useState('');
+  const [eventSort, setEventSort] = useState<'upcoming' | 'newest' | 'name'>('upcoming');
   const [posterModal, setPosterModal] = useState<{ title: string; url: string } | null>(null);
 
   const studentQuery = useQuery({
@@ -109,6 +112,24 @@ export function StudentEventsPage() {
   };
 
   const myStudentId = studentQuery.data?.id;
+  const filteredEvents = (eventsQuery.data ?? [])
+    .filter((ev) => {
+      if (eventStatusFilter && ev.status !== eventStatusFilter) return false;
+      const q = eventSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(ev.event_name ?? '').toLowerCase().includes(q) ||
+        String(ev.club_name ?? '').toLowerCase().includes(q) ||
+        String(ev.organizer ?? '').toLowerCase().includes(q) ||
+        String(ev.venue ?? '').toLowerCase().includes(q) ||
+        String(ev.category ?? ev.event_type ?? '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      if (eventSort === 'name') return String(a.event_name).localeCompare(String(b.event_name));
+      if (eventSort === 'newest') return String(b.created_at).localeCompare(String(a.created_at));
+      return String(a.start_date).localeCompare(String(b.start_date));
+    });
 
   return (
     <AppShell
@@ -119,6 +140,35 @@ export function StudentEventsPage() {
       ]}
     >
       <div className="space-y-4">
+        <div className="rounded-xl border border-border-subtle bg-surface-white p-3.5 shadow-rec-card grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+          <input
+            type="search"
+            value={eventSearch}
+            onChange={(e) => setEventSearch(e.target.value)}
+            placeholder="Search events, clubs, organizers, venues..."
+            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-3 text-xs"
+          />
+          <select
+            value={eventStatusFilter}
+            onChange={(e) => setEventStatusFilter(e.target.value)}
+            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-3 text-xs"
+          >
+            <option value="">All Event Statuses</option>
+            <option value="registration_open">Registration Open</option>
+            <option value="published">Published</option>
+            <option value="registration_closed">Registration Closed</option>
+          </select>
+          <select
+            value={eventSort}
+            onChange={(e) => setEventSort(e.target.value as 'upcoming' | 'newest' | 'name')}
+            className="h-10 rounded-lg border border-border-subtle bg-surface-container-low px-3 text-xs"
+          >
+            <option value="upcoming">Sort: Upcoming Date</option>
+            <option value="newest">Sort: Newest First</option>
+            <option value="name">Sort: Event Name (A–Z)</option>
+          </select>
+        </div>
+
         {eventsQuery.isLoading ? (
           <CardSkeleton count={4} />
         ) : eventsQuery.isError ? (
@@ -126,14 +176,14 @@ export function StudentEventsPage() {
             message={extractErrorMessage(eventsQuery.error)}
             onRetry={() => eventsQuery.refetch()}
           />
-        ) : (eventsQuery.data ?? []).length === 0 ? (
+        ) : filteredEvents.length === 0 ? (
           <EmptyStateCard
-            title="No published events available"
+            title="No matching published events"
             description="Events published by Event Heads will appear here for registration."
           />
         ) : (
           <ResponsiveCardGrid variant="detail">
-            {(eventsQuery.data ?? []).map((ev) => {
+            {filteredEvents.map((ev) => {
               const participants = (
                 ev.event_participants as Array<{
                   student_id: string;

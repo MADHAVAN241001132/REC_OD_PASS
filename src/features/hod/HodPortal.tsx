@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
@@ -112,6 +113,14 @@ export function HodDashboard() {
   return (
     <AppShell title="HOD Dashboard">
       <div className="space-y-6">
+        <PageHeaderBanner
+          title="Department Approval and Administration"
+          description="Authorize OD requests with your digital signature, manage passes, and review departmental analytics."
+          roleLabel="HOD Portal"
+          icon={ShieldCheck}
+          variant="dashboard"
+          metrics={[{ label: 'Pending Final Approvals', value: pendingFinal.length }]}
+        />
         {odQuery.isLoading ? (
           <CardSkeleton count={4} />
         ) : odQuery.isError ? (
@@ -527,7 +536,7 @@ export function HodPendingApprovalsPage() {
                 key={od.id}
                 od={od}
                 mode="hod"
-                proofViewed={prb.isProofViewed(od)}
+                proofViewed={od.od_type === 'event' || prb.isProofViewed(od)}
                 hasActiveSignature={Boolean(activeSigQuery.data)}
                 selectable
                 selected={Boolean(prb.selectedIds[od.id])}

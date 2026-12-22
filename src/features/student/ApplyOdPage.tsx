@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Calendar, CheckCircle2, Eye, FilePlus2, User } from 'lucide-react';
@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { TimePicker12h } from '@/components/shared/TimePicker12h';
 import { FileUploadCard } from '@/components/shared/FileUploadCard';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { MAX_PROOF_SIZE_BYTES } from '@/lib/constants';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import {
@@ -23,6 +24,8 @@ import {
 export function ApplyOdPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const editId = searchParams.get('editId');
   const queryClient = useQueryClient();
   const { dateStr: todayIST, timeStr: timeNowISTFull } = getISTParts();
   const nowHHMM = timeNowISTFull.slice(0, 5);
@@ -39,11 +42,43 @@ export function ApplyOdPage() {
   const [reason, setReason] = useState('');
   const [startDate, setStartDate] = useState(todayIST);
   const [endDate, setEndDate] = useState(todayIST);
-  const [startTime, setStartTime] = useState('08:30');
-  const [endTime, setEndTime] = useState('15:30');
+  const [startTime, setStartTime] = useState('08:00');
+  const [endTime, setEndTime] = useState('17:00');
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [editLoaded, setEditLoaded] = useState(false);
+
+  const editOdQuery = useQuery({
+    queryKey: ['edit-od-record', editId],
+    enabled: Boolean(editId && user?.id && isSupabaseConfigured),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('od_records')
+        .select('*')
+        .eq('id', editId!)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  useEffect(() => {
+    const rec = editOdQuery.data;
+    if (!rec || editLoaded) return;
+    setApplicationCategory(rec.application_category === 'retrospective' ? 'retrospective' : 'advance');
+    setMode(rec.start_date !== rec.end_date ? 'multi' : 'single');
+    setEventName(rec.event_or_activity_name || '');
+    setEventCategory(rec.event_category || 'Symposium');
+    setOrganizer(rec.organizer || '');
+    setVenue(rec.venue || '');
+    setReason(rec.reason || '');
+    setStartDate(rec.start_date || todayIST);
+    setEndDate(rec.end_date || todayIST);
+    setStartTime((rec.start_time || '08:00:00').slice(0, 5));
+    setEndTime((rec.end_time || '17:00:00').slice(0, 5));
+    setEditLoaded(true);
+  }, [editOdQuery.data, editLoaded, todayIST]);
 
   const previewUrl = useMemo(() => (proofFile ? URL.createObjectURL(proofFile) : null), [proofFile]);
   useEffect(() => {
@@ -158,7 +193,23 @@ export function ApplyOdPage() {
         });
       if (uploadErr) throw uploadErr;
 
-      if (applicationCategory === 'advance') {
+      if (editId) {
+        const { error: editErr } = await supabase.rpc('student_edit_od_record', {
+          p_od_record_id: editId,
+          p_event_name: eventName.trim(),
+          p_event_category: resolvedCategory || null,
+          p_organizer: organizer.trim() || null,
+          p_venue: venue.trim() || null,
+          p_reason: reason.trim(),
+          p_start_date: startDate,
+          p_end_date: endDate,
+          p_start_time: startTime,
+          p_end_time: endTime,
+          p_application_category: applicationCategory,
+        });
+        if (editErr) throw editErr;
+        toast.success('OD application updated successfully.');
+      } else if (applicationCategory === 'advance') {
         const { error: rpcErr } = await supabase.rpc('submit_advance_od', {
           p_event_or_activity_name: eventName.trim(),
           p_event_category: resolvedCategory || null,
@@ -214,13 +265,21 @@ export function ApplyOdPage() {
 
   return (
     <AppShell
-      title="Apply for Individual OD"
+      title={editId ? 'Edit OD Application' : 'Apply for Individual OD'}
       breadcrumbs={[
         { label: 'Student', to: '/student/dashboard' },
-        { label: 'Apply for OD' },
+        { label: editId ? 'Edit OD' : 'Apply for OD' },
       ]}
     >
-      <form onSubmit={handleSubmit} className="max-w-3xl mx-auto space-y-4">
+      <div className="max-w-3xl mx-auto space-y-4">
+        <PageHeaderBanner
+          title={editId ? 'Edit Individual OD Application' : 'Apply for Individual OD'}
+          description="Submit an Advance or Retrospective On-Duty application with supporting proof and timings."
+          roleLabel="Student OD Portal"
+          icon={FilePlus2}
+          variant="compact"
+        />
+      <form onSubmit={handleSubmit} className="space-y-4">
         {/* Choice Cards: Advance OD vs Retrospective OD */}
         <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
@@ -574,7 +633,7 @@ export function ApplyOdPage() {
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
             <Button type="submit" size="lg" disabled={submitting} className="flex-1 sm:flex-none">
-              {submitting ? 'Submitting...' : 'Submit OD Application'}
+              {submitting ? 'Saving...' : editId ? 'Save Updated OD' : 'Submit OD Application'}
             </Button>
             <Button
               type="button"
@@ -587,6 +646,7 @@ export function ApplyOdPage() {
           </div>
         </section>
       </form>
+      </div>
     </AppShell>
   );
 }

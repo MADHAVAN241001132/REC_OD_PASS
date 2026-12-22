@@ -131,3 +131,38 @@ export function mapLegacyRole(role: string): string {
   if (role === 'class_admin') return 'class_incharge';
   return role;
 }
+
+export function formatTimeSlot(startTime?: string | null, endTime?: string | null): string {
+  if (!startTime || !endTime) return 'Time Not Configured';
+  return `${formatTime12h(startTime)} – ${formatTime12h(endTime)}`;
+}
+
+export function compareRollNumbers(a?: string | null, b?: string | null): number {
+  const sa = (a ?? '').trim();
+  const sb = (b ?? '').trim();
+  if (!sa && !sb) return 0;
+  if (!sa) return 1;
+  if (!sb) return -1;
+  return sa.localeCompare(sb, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+export function compareStudentAttendanceOrder<
+  T extends {
+    department_name?: string | null;
+    year_of_study?: number | null;
+    semester_number?: number | null;
+    section?: string | null;
+    roll_no?: string | null;
+    register_no?: string | null;
+  },
+>(a: T, b: T): number {
+  const deptCmp = (a.department_name ?? '').localeCompare(b.department_name ?? '');
+  if (deptCmp !== 0) return deptCmp;
+  const yrCmp = (a.year_of_study ?? 0) - (b.year_of_study ?? 0);
+  if (yrCmp !== 0) return yrCmp;
+  const semCmp = (a.semester_number ?? 0) - (b.semester_number ?? 0);
+  if (semCmp !== 0) return semCmp;
+  const secCmp = (a.section ?? '').localeCompare(b.section ?? '');
+  if (secCmp !== 0) return secCmp;
+  return compareRollNumbers(a.roll_no || a.register_no, b.roll_no || b.register_no);
+}

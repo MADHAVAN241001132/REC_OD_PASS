@@ -5,7 +5,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { Plus, ShieldCheck, ShieldOff, UserCog } from 'lucide-react';
+import { Pencil, Plus, Save, ShieldCheck, ShieldOff, UserCog } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -52,7 +52,6 @@ const createUserSchema = z
       'ahod',
       'hod',
       'event_head',
-      'admin',
     ]),
     full_name: z.string().trim().min(2, 'Full name is required'),
     email: z.string().trim().optional(),
@@ -74,13 +73,6 @@ const createUserSchema = z
       if (!val.academic_year_id) ctx.addIssue({ code: 'custom', path: ['academic_year_id'], message: 'Academic year is required' });
       if (!val.year_of_study) ctx.addIssue({ code: 'custom', path: ['year_of_study'], message: 'Year of study is required' });
       if (!val.section) ctx.addIssue({ code: 'custom', path: ['section'], message: 'Class section is required' });
-    } else if (val.role === 'admin') {
-      if (!val.email || !val.email.includes('@')) {
-        ctx.addIssue({ code: 'custom', path: ['email'], message: 'Valid admin email is required' });
-      }
-      if (!val.password || val.password.length < 8) {
-        ctx.addIssue({ code: 'custom', path: ['password'], message: 'Admin password (min 8 chars) is required' });
-      }
     } else {
       if (!val.staff_id) ctx.addIssue({ code: 'custom', path: ['staff_id'], message: 'Staff ID is required' });
       if (!val.email || !val.email.includes('@')) {
@@ -106,6 +98,14 @@ export function UserManagementPage() {
   const PAGE_SIZE = 24;
   const [modalOpen, setModalOpen] = useState(searchParams.get('action') === 'create');
   const [createdTempInfo, setCreatedTempInfo] = useState<{ email: string; tempPw?: string } | null>(null);
+  const [editUser, setEditUser] = useState<{
+    id: string;
+    full_name: string;
+    email: string;
+    phone_number?: string | null;
+    address?: string | null;
+  } | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
 
   const usersQuery = useQuery({
     queryKey: ['admin-users'],
@@ -114,7 +114,7 @@ export function UserManagementPage() {
       const [{ data, error }, { data: stuIds }, { data: facIds }] = await Promise.all([
         supabase
           .from('profiles')
-          .select('id, full_name, email, is_active, must_change_password, created_at, user_roles(role, is_active, is_primary)')
+          .select('id, full_name, email, phone_number, address, is_active, must_change_password, created_at, user_roles(role, is_active, is_primary)')
           .order('created_at', { ascending: false }),
         supabase.from('students').select('user_id, roll_no'),
         supabase.from('faculty').select('user_id, staff_id'),
@@ -129,22 +129,25 @@ export function UserManagementPage() {
         if (f.user_id && f.staff_id) codeByUser.set(f.user_id, f.staff_id);
       }
 
-      return (data ?? []).map((p) => {
-        const rawRoles =
-          (p as { user_roles?: Array<{ role: string; is_active?: boolean; is_primary?: boolean }> })
-            .user_roles ?? [];
-        const activeRoles = rawRoles
-          .filter((r) => r.is_active !== false)
-          .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)))
-          .map((r) => mapLegacyRole(r.role) as AppRole);
-        const uniqueRoles = Array.from(new Set(activeRoles));
-        return {
-          ...p,
-          role: (uniqueRoles[0] ?? 'student') as AppRole,
-          roles: uniqueRoles.length > 0 ? uniqueRoles : (['student'] as AppRole[]),
-          identifierCode: codeByUser.get(p.id) ?? '',
-        };
-      });
+      return (data ?? [])
+        .map((p) => {
+          const rawRoles =
+            (p as { user_roles?: Array<{ role: string; is_active?: boolean; is_primary?: boolean }> })
+              .user_roles ?? [];
+          const activeRoles = rawRoles
+            .filter((r) => r.is_active !== false)
+            .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)))
+            .map((r) => mapLegacyRole(r.role) as AppRole);
+          const uniqueRoles = Array.from(new Set(activeRoles));
+          return {
+            ...p,
+            role: (uniqueRoles[0] ?? 'student') as AppRole,
+            roles: uniqueRoles.length > 0 ? uniqueRoles : (['student'] as AppRole[]),
+            identifierCode: codeByUser.get(p.id) ?? '',
+          };
+        })
+        // Requirement 1: Exclude Admin accounts completely from User Management
+        .filter((u) => !u.roles.includes('admin'));
     },
   });
 
@@ -172,11 +175,6 @@ export function UserManagementPage() {
     if (selectedRole === 'student') {
       resetField('staff_id');
       resetField('password');
-    } else if (selectedRole === 'admin') {
-      resetField('roll_no');
-      resetField('staff_id');
-      resetField('date_of_birth');
-      resetField('class_id');
     } else {
       resetField('roll_no');
       resetField('date_of_birth');
@@ -205,15 +203,38 @@ export function UserManagementPage() {
 
   const toggleActiveStatus = async (userId: string, currentlyActive: boolean) => {
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ is_active: !currentlyActive })
-        .eq('id', userId);
+      const { error } = await supabase.rpc('admin_set_user_active', {
+        p_user_id: userId,
+        p_is_active: !currentlyActive,
+      });
       if (error) throw error;
       toast.success(currentlyActive ? 'Account deactivated.' : 'Account reactivated.');
       await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
     } catch (err) {
       toast.error(extractErrorMessage(err));
+    }
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editUser) return;
+    setEditSaving(true);
+    try {
+      const { error } = await supabase.rpc('admin_update_user_profile', {
+        p_user_id: editUser.id,
+        p_full_name: editUser.full_name,
+        p_email: editUser.email,
+        p_phone_number: editUser.phone_number || null,
+        p_address: editUser.address || null,
+      });
+      if (error) throw error;
+      toast.success(`Profile updated for ${editUser.full_name}.`);
+      setEditUser(null);
+      await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -292,10 +313,12 @@ export function UserManagementPage() {
                 onChange={setRoleFilter}
                 options={[
                   { value: '', label: 'All Roles' },
-                  ...(Object.keys(ROLE_LABELS) as AppRole[]).map((r) => ({
-                    value: r,
-                    label: ROLE_LABELS[r],
-                  })),
+                  ...(Object.keys(ROLE_LABELS) as AppRole[])
+                    .filter((r) => r !== 'admin')
+                    .map((r) => ({
+                      value: r,
+                      label: ROLE_LABELS[r],
+                    })),
                 ]}
               />
               <SearchableSelect
@@ -377,11 +400,28 @@ export function UserManagementPage() {
                       </Badge>
                     ))}
                   </div>
-                  <Button
-                    size="sm"
-                    variant={u.is_active ? 'destructive' : 'outline'}
-                    onClick={() => toggleActiveStatus(u.id, u.is_active)}
-                  >
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setEditUser({
+                          id: u.id,
+                          full_name: u.full_name,
+                          email: u.email,
+                          phone_number: (u as { phone_number?: string | null }).phone_number ?? '',
+                          address: (u as { address?: string | null }).address ?? '',
+                        })
+                      }
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={u.is_active ? 'destructive' : 'outline'}
+                      onClick={() => toggleActiveStatus(u.id, u.is_active)}
+                    >
                     {u.is_active ? (
                       <>
                         <ShieldOff className="h-3.5 w-3.5" />
@@ -394,6 +434,7 @@ export function UserManagementPage() {
                       </>
                     )}
                   </Button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -527,11 +568,13 @@ export function UserManagementPage() {
                 {...register('role')}
                 className="h-11 w-full rounded-lg border border-[#E0E0E0] bg-surface-container-low px-3 text-sm font-semibold"
               >
-                {(Object.keys(ROLE_LABELS) as AppRole[]).map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABELS[r]}
-                  </option>
-                ))}
+                {(Object.keys(ROLE_LABELS) as AppRole[])
+                  .filter((r) => r !== 'admin')
+                  .map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -619,7 +662,7 @@ export function UserManagementPage() {
               </>
             )}
 
-            {selectedRole !== 'student' && selectedRole !== 'admin' && (
+            {selectedRole !== 'student' && (
               <div className="space-y-1">
                 <Label htmlFor="staff-id">Staff ID</Label>
                 <Input id="staff-id" placeholder="e.g. FAC-101" {...register('staff_id')} />
@@ -635,7 +678,6 @@ export function UserManagementPage() {
               </div>
             )}
 
-            {selectedRole !== 'admin' && (
               <div className="space-y-1">
                 <Label htmlFor="dept-id">Department</Label>
                 <select
@@ -652,7 +694,6 @@ export function UserManagementPage() {
                 </select>
                 {errors.department_id && <p className="text-xs text-status-rejected">{errors.department_id.message}</p>}
               </div>
-            )}
 
             {selectedRole === 'class_incharge' && (
               <div className="space-y-1">
@@ -673,18 +714,70 @@ export function UserManagementPage() {
               </div>
             )}
 
-            {selectedRole === 'admin' && (
-              <div className="space-y-1">
-                <Label htmlFor="admin-pw">Initial Password (min 8 chars)</Label>
-                <Input id="admin-pw" type="password" {...register('password')} />
-                {errors.password && <p className="text-xs text-status-rejected">{errors.password.message}</p>}
-              </div>
-            )}
-
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? 'Provisioning...' : 'Provision Account'}
             </Button>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Centralized Admin Profile Edit Dialog */}
+      <Dialog open={Boolean(editUser)} onOpenChange={(o) => !o && setEditUser(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit User Profile (Admin)</DialogTitle>
+            <DialogDescription>
+              Centralized profile management. Changes synchronize across profiles, student/faculty directories, and login identifiers.
+            </DialogDescription>
+          </DialogHeader>
+          {editUser && (
+            <form onSubmit={handleSaveUserEdit} className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <Label htmlFor="admin-edit-name">Full Name</Label>
+                <Input
+                  id="admin-edit-name"
+                  value={editUser.full_name}
+                  onChange={(e) => setEditUser({ ...editUser, full_name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="admin-edit-email">Institutional Email</Label>
+                <Input
+                  id="admin-edit-email"
+                  type="email"
+                  value={editUser.email}
+                  onChange={(e) => setEditUser({ ...editUser, email: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="admin-edit-phone">Phone Number</Label>
+                <Input
+                  id="admin-edit-phone"
+                  value={editUser.phone_number ?? ''}
+                  onChange={(e) => setEditUser({ ...editUser, phone_number: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="admin-edit-addr">Address</Label>
+                <Input
+                  id="admin-edit-addr"
+                  value={editUser.address ?? ''}
+                  onChange={(e) => setEditUser({ ...editUser, address: e.target.value })}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setEditUser(null)} disabled={editSaving}>
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" disabled={editSaving}>
+                  <Save className="h-3.5 w-3.5" />
+                  {editSaving ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
     </AppShell>

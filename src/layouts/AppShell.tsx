@@ -19,6 +19,7 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { PwaBanners } from '@/features/pwa/PwaHooksAndBanners';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { ProfileDropdown } from '@/components/shared/ProfileDropdown';
 import type { AppRole } from '@/types/domain';
 
 const DASHBOARD_ROOT_PATHS = new Set<string>([
@@ -335,26 +336,7 @@ export function AppShell({
                 )}
               </Link>
 
-              <Link
-                to="/profile"
-                aria-label="Profile"
-                className="flex items-center gap-2 rounded-full border border-border-subtle bg-surface-container-low px-2 py-1 hover:bg-rec-lavender min-h-[44px]"
-              >
-                {user.avatar_url ? (
-                  <img
-                    src={user.avatar_url}
-                    alt={user.full_name}
-                    className="h-7 w-7 rounded-full object-cover border border-[#E9B949]"
-                  />
-                ) : (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-container text-xs font-bold text-white">
-                    {user.full_name.slice(0, 2).toUpperCase()}
-                  </span>
-                )}
-                <span className="hidden md:inline text-xs font-semibold text-text-primary max-w-[140px] truncate">
-                  {user.full_name}
-                </span>
-              </Link>
+              <ProfileDropdown user={user} onSignOut={handleLogout} />
             </div>
           </div>
 

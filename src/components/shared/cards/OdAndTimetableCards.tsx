@@ -29,7 +29,54 @@ import { ROLE_LABELS } from '@/lib/constants';
 import { formatDateReadable, formatDateTimeIST, formatTime12h, mapLegacyRole, cn } from '@/lib/utils';
 import type { AppRole, OdApplication, OdPass, TimetablePeriod } from '@/types/domain';
 
+function CompactApprovalProgress({ od }: { od: OdApplication }) {
+  const stages =
+    od.od_type === 'event'
+      ? [
+          { key: 'eh', label: 'Event Head', done: Boolean(od.event_head_verified_at || od.status !== 'draft') },
+          { key: 'ahod', label: 'AHOD', done: Boolean(od.ahod_approved_at || od.status === 'pending_hod' || od.status === 'hod_approved') },
+          { key: 'hod', label: 'HOD', done: od.status === 'hod_approved' },
+        ]
+      : od.application_category === 'retrospective'
+        ? [
+            { key: 'stu', label: 'Student', done: true },
+            { key: 'eh', label: 'Event Head', done: Boolean(od.event_head_verified_at || od.status === 'pending_ahod' || od.status === 'pending_hod' || od.status === 'hod_approved') },
+            { key: 'ahod', label: 'AHOD', done: Boolean(od.ahod_approved_at || od.status === 'pending_hod' || od.status === 'hod_approved') },
+            { key: 'hod', label: 'HOD', done: od.status === 'hod_approved' },
+          ]
+        : [
+            { key: 'stu', label: 'Student', done: true },
+            { key: 'ci', label: 'CI', done: Boolean(od.class_incharge_approved_at) },
+            { key: 'men', label: 'Mentor', done: Boolean(od.mentor_approved_at) },
+            { key: 'ahod', label: 'AHOD', done: Boolean(od.ahod_approved_at) },
+            { key: 'hod', label: 'HOD', done: od.status === 'hod_approved' },
+          ];
+
+  return (
+    <div className="flex flex-wrap items-center gap-1 text-[10px]">
+      {stages.map((st, idx) => (
+        <span key={st.key} className="inline-flex items-center gap-1">
+          {idx > 0 && <span className="text-text-muted">→</span>}
+          <span
+            className={cn(
+              'rounded px-1.5 py-0.5 font-bold',
+              st.done
+                ? 'bg-[#E8F5E9] text-[#1E7E34]'
+                : od.status === 'rejected' || od.status === 'revoked'
+                  ? 'bg-[#FFEBEE] text-[#D32F2F]'
+                  : 'bg-surface-container-low text-text-muted',
+            )}
+          >
+            {st.label}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function ApprovalForwardingHistory({ od }: { od: OdApplication }) {
+  const [open, setOpen] = useState(false);
   const stages = od.approvals ?? [];
   if (stages.length === 0) return null;
 
@@ -44,37 +91,44 @@ function ApprovalForwardingHistory({ od }: { od: OdApplication }) {
   };
 
   return (
-    <div className="rounded-lg border border-[#E7B4FF]/70 bg-[#FBF7FE] p-2.5 space-y-1.5 text-[11px]">
-      <p className="font-extrabold uppercase tracking-wider text-[#681B91]">
-        Acceptance &amp; Forwarding History
-      </p>
-      <div className="space-y-1">
-        {stages.map((st) => {
-          const roleLabel = ROLE_LABELS[mapLegacyRole(st.actor_role) as AppRole] || st.actor_role;
-          return (
-            <div
-              key={st.id}
-              className="flex flex-wrap items-center justify-between gap-1.5 rounded bg-white/80 px-2 py-1 border border-border-subtle"
-            >
-              <div className="min-w-0">
-                <span className="font-bold text-text-primary">{st.actor_name || roleLabel}</span>{' '}
-                <span className="text-[#681B91] font-semibold">
-                  ({roleLabel}{st.actor_designation ? ` • ${st.actor_designation}` : ''})
-                </span>
-                <span className="text-text-muted"> • {formatAction(st.new_status, st.actor_role)}</span>
-                {st.remarks && (
-                  <span className="block text-[10px] text-text-muted italic">
-                    Remarks: {st.remarks}
+    <div className="rounded-lg border border-[#E7B4FF]/70 bg-[#FBF7FE] p-2.5 text-[11px]">
+      <button
+        type="button"
+        onClick={() => setOpen((p) => !p)}
+        className="w-full flex items-center justify-between gap-2 font-extrabold uppercase tracking-wider text-[#681B91]"
+      >
+        <span>View Approval History ({stages.length})</span>
+        <span className="text-[10px] font-bold">{open ? 'Hide ▲' : 'Show ▼'}</span>
+      </button>
+      {open && (
+        <div className="mt-2 space-y-1">
+          {stages.map((st) => {
+            const roleLabel = ROLE_LABELS[mapLegacyRole(st.actor_role) as AppRole] || st.actor_role;
+            return (
+              <div
+                key={st.id}
+                className="flex flex-wrap items-center justify-between gap-1.5 rounded bg-white/90 px-2 py-1 border border-border-subtle"
+              >
+                <div className="min-w-0">
+                  <span className="font-bold text-text-primary">{st.actor_name || roleLabel}</span>{' '}
+                  <span className="text-[#681B91] font-semibold">
+                    ({roleLabel}{st.actor_designation ? ` • ${st.actor_designation}` : ''})
                   </span>
-                )}
+                  <span className="text-text-muted"> • {formatAction(st.new_status, st.actor_role)}</span>
+                  {st.remarks && (
+                    <span className="block text-[10px] text-text-muted italic">
+                      Remarks: {st.remarks}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] text-text-muted shrink-0">
+                  {formatDateTimeIST(st.created_at)}
+                </span>
               </div>
-              <span className="text-[10px] text-text-muted shrink-0">
-                {formatDateTimeIST(st.created_at)}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -95,7 +149,7 @@ export function ODApplicationCard({
       : `${formatDateReadable(od.start_date)} – ${formatDateReadable(od.end_date)}`;
 
   return (
-    <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-col justify-between gap-3">
+    <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -141,6 +195,7 @@ export function ODApplicationCard({
         </div>
       )}
 
+      <CompactApprovalProgress od={od} />
       <ApprovalForwardingHistory od={od} />
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-surface-container">
@@ -280,7 +335,8 @@ export function ApprovalRequestCard({
         </div>
 
         {/* Previous Acceptance & Forwarding History for current reviewer */}
-        <ApprovalForwardingHistory od={od} />
+        <CompactApprovalProgress od={od} />
+      <ApprovalForwardingHistory od={od} />
 
         {/* Mandatory Proof Review & HOD Signature Indicators */}
         <div className={cn('grid gap-2 text-xs', mode === 'hod' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1')}>
@@ -535,11 +591,11 @@ export function TimetablePeriodCard({
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-container text-white font-inter text-xs font-bold">
-            P{period.period_number}
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex shrink-0 items-center justify-center rounded-lg bg-primary-container px-2 py-1 text-white font-inter text-[10px] font-bold">
+            {formatTime12h(period.start_time)}
           </span>
-          <div>
+          <div className="min-w-0">
             <span className="font-inter text-xs font-bold text-primary-container">
               {period.subject_code}
             </span>
@@ -548,7 +604,7 @@ export function TimetablePeriodCard({
             </h4>
           </div>
         </div>
-        {isCurrent && <Badge variant="gold">Current Period</Badge>}
+        {isCurrent && <Badge variant="gold">Current Session</Badge>}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">

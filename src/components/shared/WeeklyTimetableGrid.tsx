@@ -295,8 +295,8 @@ export function WeeklyTimetableGrid({
           <table className="w-full text-xs border-collapse min-w-[780px]">
             <thead>
               <tr className="bg-[#F3E8FA] text-[#681B91]">
-                <th className="p-3 text-left font-extrabold border-b border-r border-border-subtle w-24">
-                  Period
+                <th className="p-3 text-left font-extrabold border-b border-r border-border-subtle w-36">
+                  Time Slot
                 </th>
                 {weekDays.map((d) => {
                   const isToday = d.dateISO === todayIST;
@@ -318,10 +318,15 @@ export function WeeklyTimetableGrid({
               </tr>
             </thead>
             <tbody>
-              {periodNumbers.map((pNum) => (
+              {periodNumbers.map((pNum) => {
+                const slotSample = periods.find((p) => p.period_number === pNum);
+                const slotLabel = slotSample
+                  ? `${formatTime12h(slotSample.start_time)} – ${formatTime12h(slotSample.end_time)}`
+                  : `Slot ${pNum}`;
+                return (
                 <tr key={pNum} className="border-b border-border-subtle last:border-b-0">
-                  <td className="p-3 font-extrabold text-primary border-r border-border-subtle bg-surface-container-low align-top">
-                    P{pNum}
+                  <td className="p-2.5 text-[11px] font-extrabold text-primary border-r border-border-subtle bg-surface-container-low align-top whitespace-nowrap">
+                    {slotLabel}
                   </td>
                   {weekDays.map((d) => {
                     const cellPeriods = periods.filter(
@@ -405,7 +410,8 @@ export function WeeklyTimetableGrid({
                     );
                   })}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -505,7 +511,7 @@ export function WeeklyTimetableGrid({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="text-xs font-extrabold text-primary-container">
-                        Period {period.period_number} • {period.subject_code}
+                        {formatTime12h(period.start_time)} – {formatTime12h(period.end_time)} • {period.subject_code}
                       </span>
                       <h4 className="text-sm font-bold text-text-primary">{period.subject_name}</h4>
                     </div>
