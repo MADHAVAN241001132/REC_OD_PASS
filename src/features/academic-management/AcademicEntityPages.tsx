@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Download, Pencil, Plus, Upload } from 'lucide-react';
+import { BookOpen, Building2, Download, GraduationCap, Layers, Pencil, Plus, Upload, UserCheck, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '@/layouts/AppShell';
 import { Button } from '@/components/ui/button';
@@ -11,14 +11,15 @@ import {
   ActionCard,
   CardSkeleton,
   ClassCard,
-  DepartmentCard,
   EmptyStateCard,
   ErrorStateCard,
   FacultyCard,
   ResponsiveCardGrid,
+  StatCard,
   StudentCard,
   SubjectCard,
 } from '@/components/shared/cards';
+import { Badge } from '@/components/ui/badge';
 import { ViewModeToggle, useViewModePreference } from '@/components/shared/ViewModeToggle';
 import {
   AdvancedFilters,
@@ -39,38 +40,37 @@ import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { exportRecordsToExcel } from '@/utils/spreadsheet';
 import { extractErrorMessage } from '@/lib/utils';
 
-// ── 1. Departments Page ──────────────────────────────────────────────────────
+// ── 1. IT Department Configuration Page ──────────────────────────────────────
 
 export function DepartmentsPage() {
-  const queryClient = useQueryClient();
-  const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [shortName, setShortName] = useState('');
-
-  const deptsQuery = useQuery({
-    queryKey: ['departments'],
+  const statsQuery = useQuery({
+    queryKey: ['it-academic-overview-stats'],
     enabled: isSupabaseConfigured,
-    queryFn: fetchDepartments,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_it_academic_overview_stats');
+      if (error) throw error;
+      return data as {
+        department_id: string;
+        department_code: string;
+        department_name: string;
+        hod_name: string | null;
+        hod_assigned: boolean;
+        ahod_name: string | null;
+        ahod_assigned: boolean;
+        missing_it_authorities: number;
+        total_students: number;
+        total_faculty: number;
+        classes_count: number;
+        sections_count: number;
+        total_subjects: number;
+        teaching_groups_count: number;
+        active_academic_year: string;
+        active_semesters: string;
+      };
+    },
   });
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const { error } = await supabase.from('departments').insert({
-        code: code.trim().toUpperCase(),
-        name: name.trim(),
-        short_name: (shortName || code).trim().toUpperCase(),
-      });
-      if (error) throw error;
-      toast.success('Department added.');
-      setCode('');
-      setName('');
-      setShortName('');
-      await queryClient.invalidateQueries({ queryKey: ['departments'] });
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    }
-  };
+  const s = statsQuery.data;
 
   return (
     <AppShell
@@ -78,39 +78,60 @@ export function DepartmentsPage() {
       breadcrumbs={[
         { label: 'Admin', to: '/admin/dashboard' },
         { label: 'Academic', to: '/admin/academic' },
-        { label: 'Departments' },
+        { label: 'Information Technology' },
       ]}
     >
       <div className="space-y-5">
-        <form
-          onSubmit={handleCreate}
-          className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
-        >
-          <div className="space-y-1">
-            <Label htmlFor="dept-code">Code</Label>
-            <Input id="dept-code" placeholder="e.g. CSE" value={code} onChange={(e) => setCode(e.target.value)} required />
-          </div>
-          <div className="space-y-1 sm:col-span-2">
-            <Label htmlFor="dept-name">Official Department Name</Label>
-            <Input id="dept-name" placeholder="e.g. Computer Science" value={name} onChange={(e) => setName(e.target.value)} required />
-          </div>
-          <Button type="submit">
-            <Plus className="h-4 w-4" />
-            Add Department
-          </Button>
-        </form>
+        {statsQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : statsQuery.isError ? (
+          <ErrorStateCard message={extractErrorMessage(statsQuery.error)} onRetry={() => statsQuery.refetch()} />
+        ) : s ? (
+          <>
+            <div className="rounded-2xl border border-[#E9B949]/40 bg-white p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs font-mono font-bold text-primary">DEPT CODE: {s.department_code}</span>
+                  <h3 className="text-xl font-extrabold text-text-primary">{s.department_name}</h3>
+                  <p className="text-xs text-text-muted">
+                    Active Term: {s.active_academic_year} • {s.active_semesters}
+                  </p>
+                </div>
+                <Badge variant={s.missing_it_authorities === 0 ? 'approved' : 'pending'}>
+                  {s.missing_it_authorities === 0 ? 'Fully Configured' : `${s.missing_it_authorities} Authority Missing`}
+                </Badge>
+              </div>
 
-        {deptsQuery.isLoading ? (
-          <CardSkeleton count={6} />
-        ) : deptsQuery.isError ? (
-          <ErrorStateCard message={extractErrorMessage(deptsQuery.error)} onRetry={() => deptsQuery.refetch()} />
-        ) : (
-          <ResponsiveCardGrid variant="detail">
-            {(deptsQuery.data ?? []).map((d) => (
-              <DepartmentCard key={d.id} department={d} />
-            ))}
-          </ResponsiveCardGrid>
-        )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-border/70 bg-surface-subtle p-3.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted block">
+                    Assigned Head of Department (HOD)
+                  </span>
+                  <span className="text-sm font-extrabold text-text-primary mt-0.5 block">
+                    {s.hod_name || 'Unassigned'}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-border/70 bg-surface-subtle p-3.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted block">
+                    Assigned Assistant HOD (AHOD)
+                  </span>
+                  <span className="text-sm font-extrabold text-text-primary mt-0.5 block">
+                    {s.ahod_name || 'Unassigned'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <ResponsiveCardGrid variant="metrics">
+              <StatCard label="Unique IT Students" value={s.total_students} icon={GraduationCap} />
+              <StatCard label="Unique IT Faculty" value={s.total_faculty} icon={UserCheck} />
+              <StatCard label="Configured Classes" value={s.classes_count} icon={Users} />
+              <StatCard label="Configured Sections" value={s.sections_count} icon={Building2} />
+              <StatCard label="IT Subjects" value={s.total_subjects} icon={BookOpen} />
+              <StatCard label="Teaching Groups" value={s.teaching_groups_count} icon={Layers} />
+            </ResponsiveCardGrid>
+          </>
+        ) : null}
       </div>
     </AppShell>
   );
@@ -217,22 +238,27 @@ export function AcademicPeriodsPage() {
 
 export function ClassesPage() {
   const queryClient = useQueryClient();
-  const [departmentId, setDepartmentId] = useState('');
   const [academicYearId, setAcademicYearId] = useState('');
   const [semesterId, setSemesterId] = useState('');
   const [yearOfStudy, setYearOfStudy] = useState(1);
   const [section, setSection] = useState('A');
 
   const deptsQuery = useQuery({ queryKey: ['departments'], enabled: isSupabaseConfigured, queryFn: fetchDepartments });
+  const itDept = (deptsQuery.data ?? []).find((d) => d.code === 'IT');
+  const effectiveDeptId = itDept?.id || '';
   const yearsQuery = useQuery({ queryKey: ['academic-years'], enabled: isSupabaseConfigured, queryFn: fetchAcademicYears });
   const semsQuery = useQuery({ queryKey: ['semesters'], enabled: isSupabaseConfigured, queryFn: () => fetchSemesters() });
   const classesQuery = useQuery({ queryKey: ['classes'], enabled: isSupabaseConfigured, queryFn: fetchClasses });
+  const itClasses = useMemo(
+    () => (classesQuery.data ?? []).filter((c) => !itDept || c.department_id === itDept.id),
+    [classesQuery.data, itDept],
+  );
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const { error } = await supabase.from('classes').insert({
-        department_id: departmentId,
+        department_id: effectiveDeptId,
         academic_year_id: academicYearId,
         semester_id: semesterId,
         year_of_study: yearOfStudy,
@@ -262,17 +288,7 @@ export function ClassesPage() {
         >
           <div className="space-y-1">
             <Label>Department</Label>
-            <select
-              required
-              value={departmentId}
-              onChange={(e) => setDepartmentId(e.target.value)}
-              className="h-11 w-full rounded-lg border border-[#E0E0E0] bg-surface-container-low px-2.5 text-sm"
-            >
-              <option value="">Select</option>
-              {(deptsQuery.data ?? []).map((d) => (
-                <option key={d.id} value={d.id}>{d.short_name}</option>
-              ))}
-            </select>
+            <Input value={itDept ? `${itDept.name} (${itDept.code})` : 'Information Technology (IT)'} readOnly className="bg-surface-container-low" />
           </div>
           <div className="space-y-1">
             <Label>Academic Year</Label>
@@ -331,7 +347,7 @@ export function ClassesPage() {
           <CardSkeleton count={6} />
         ) : (
           <ResponsiveCardGrid variant="detail">
-            {(classesQuery.data ?? []).map((c) => (
+            {itClasses.map((c) => (
               <ClassCard key={c.id} academicClass={c} />
             ))}
           </ResponsiveCardGrid>
@@ -512,11 +528,12 @@ export function StudentManagementPage() {
           value={filters}
           onChange={setFilters}
           matchingCount={rows.length}
-          showDepartment
+          showDepartment={false}
+          lockedDepartmentName="Information Technology"
           showStatus={false}
           showAcademicFilters
           showOdFields={false}
-          placeholder="Search students by Roll Number, Name, or Email..."
+          placeholder="Search IT students by Register Number, Name, or Email..."
         />
         <div className="flex items-center justify-end gap-2">
           <ViewModeToggle mode={viewMode} onChange={setViewMode} />
@@ -616,16 +633,21 @@ export function SubjectsAndMappingsPage() {
   const queryClient = useQueryClient();
   const [subjectCode, setSubjectCode] = useState('');
   const [subjectName, setSubjectName] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
   const [academicYearId, setAcademicYearId] = useState('');
   const [semesterId, setSemesterId] = useState('');
   const [yearOfStudy, setYearOfStudy] = useState(3);
   const [subjectType, setSubjectType] = useState<'core' | 'elective' | 'lab'>('core');
 
   const deptsQuery = useQuery({ queryKey: ['departments'], enabled: isSupabaseConfigured, queryFn: fetchDepartments });
+  const itDept = (deptsQuery.data ?? []).find((d) => d.code === 'IT');
+  const effectiveDeptId = itDept?.id || '';
   const yearsQuery = useQuery({ queryKey: ['academic-years'], enabled: isSupabaseConfigured, queryFn: fetchAcademicYears });
   const semsQuery = useQuery({ queryKey: ['semesters'], enabled: isSupabaseConfigured, queryFn: () => fetchSemesters() });
   const subjectsQuery = useQuery({ queryKey: ['subjects-list'], enabled: isSupabaseConfigured, queryFn: fetchSubjectsList });
+  const itSubjects = useMemo(
+    () => (subjectsQuery.data ?? []).filter((s) => !itDept || s.department_id === itDept.id),
+    [subjectsQuery.data, itDept],
+  );
 
   const handleAddSubject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -633,7 +655,7 @@ export function SubjectsAndMappingsPage() {
       const { error } = await supabase.from('subjects').insert({
         subject_code: subjectCode.trim().toUpperCase(),
         subject_name: subjectName.trim(),
-        department_id: departmentId,
+        department_id: effectiveDeptId,
         academic_year_id: academicYearId,
         semester_id: semesterId,
         year_of_study: yearOfStudy,
@@ -673,17 +695,7 @@ export function SubjectsAndMappingsPage() {
           </div>
           <div className="space-y-1">
             <Label>Department</Label>
-            <select
-              required
-              value={departmentId}
-              onChange={(e) => setDepartmentId(e.target.value)}
-              className="h-11 w-full rounded-lg border border-[#E0E0E0] bg-surface-container-low px-2 text-sm"
-            >
-              <option value="">Dept</option>
-              {(deptsQuery.data ?? []).map((d) => (
-                <option key={d.id} value={d.id}>{d.short_name}</option>
-              ))}
-            </select>
+            <Input value={itDept ? `${itDept.name} (${itDept.code})` : 'Information Technology (IT)'} readOnly className="bg-surface-container-low" />
           </div>
           <div className="space-y-1">
             <Label>AY / Sem</Label>
@@ -735,7 +747,7 @@ export function SubjectsAndMappingsPage() {
         </form>
 
         <ResponsiveCardGrid variant="detail">
-          {(subjectsQuery.data ?? []).map((subj) => (
+          {itSubjects.map((subj) => (
             <SubjectCard key={subj.id} subject={subj} />
           ))}
         </ResponsiveCardGrid>
