@@ -135,6 +135,7 @@ export function StudentRecordsPage() {
   return (
     <AppShell
       title="My OD Records"
+      hideAutoHeader
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My OD Records' }]}
     >
       <div className="space-y-4">
@@ -387,6 +388,7 @@ export function StudentPassesPage() {
   return (
     <AppShell
       title="My Digital OD Passes"
+      hideAutoHeader
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My Passes' }]}
     >
       <div className="space-y-4">
@@ -529,6 +531,7 @@ export function StudentTimetablePage() {
   return (
     <AppShell
       title="My Class Timetable"
+      hideAutoHeader
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My Timetable' }]}
     >
       <div className="space-y-4">

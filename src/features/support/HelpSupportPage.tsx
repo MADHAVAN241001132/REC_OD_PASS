@@ -239,7 +239,7 @@ export function HelpSupportPage() {
   };
 
   return (
-    <AppShell title="Help & Support">
+    <AppShell title="Help & Support" hideAutoHeader>
       <div className="space-y-5">
         <PageHeaderBanner
           title="Help & Support Centre"

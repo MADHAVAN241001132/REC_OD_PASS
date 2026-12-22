@@ -21,7 +21,9 @@ import { PwaBanners } from '@/features/pwa/PwaHooksAndBanners';
 import { RECLogo } from '@/components/shared/RECLogo';
 import { ProfileDropdown } from '@/components/shared/ProfileDropdown';
 import { RoleSwitcherDropdown } from '@/components/shared/RoleSwitcherDropdown';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { ConfirmationModal } from '@/components/shared/ThemedModals';
+import { resolveRouteHeaderMeta } from './routeHeaderConfig';
 import type { AppRole } from '@/types/domain';
 
 const DASHBOARD_ROOT_PATHS = new Set<string>([
@@ -34,12 +36,14 @@ export function AppShell({
   breadcrumbs,
   backTo,
   hasUnsavedChanges = false,
+  hideAutoHeader = false,
   children,
 }: {
   title: string;
   breadcrumbs?: Array<{ label: string; to?: string }>;
   backTo?: string;
   hasUnsavedChanges?: boolean;
+  hideAutoHeader?: boolean;
   children: React.ReactNode;
 }) {
   const { user, switchRole, signOut } = useAuth();
@@ -368,6 +372,19 @@ export function AppShell({
 
         {/* Page Main Content */}
         <main className="flex-1 w-full min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 lg:pb-8 overflow-x-clip">
+          {!hideAutoHeader && (() => {
+            const meta = resolveRouteHeaderMeta(location.pathname, user.role, title);
+            return (
+              <PageHeaderBanner
+                title={meta.title}
+                description={meta.description}
+                roleLabel={meta.roleLabel}
+                icon={meta.icon}
+                variant={isDashboardRoot ? 'dashboard' : 'page'}
+                className="mb-4 sm:mb-5"
+              />
+            );
+          })()}
           {children}
         </main>
       </div>

@@ -111,7 +111,7 @@ export function HodDashboard() {
   );
 
   return (
-    <AppShell title="HOD Dashboard">
+    <AppShell title="HOD Dashboard" hideAutoHeader>
       <div className="space-y-6">
         <PageHeaderBanner
           title="Department Approval and Administration"

@@ -136,7 +136,7 @@ export function AdminDashboard() {
     : 0;
 
   return (
-    <AppShell title="Admin Dashboard">
+    <AppShell title="Admin Dashboard" hideAutoHeader>
       <div className="space-y-6">
         <PageHeaderBanner
           title="Institution Administration"

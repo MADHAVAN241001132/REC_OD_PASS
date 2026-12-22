@@ -94,6 +94,7 @@ export function AdminOdRecordsPage() {
   return (
     <AppShell
       title="All OD Records"
+      hideAutoHeader
       breadcrumbs={[{ label: 'Admin', to: '/admin/dashboard' }, { label: 'OD Records' }]}
     >
       <div className="space-y-4">
@@ -149,6 +150,7 @@ export function AdminEventsPage() {
   return (
     <AppShell
       title="Institutional Event Records"
+      hideAutoHeader
       breadcrumbs={[{ label: 'Admin', to: '/admin/dashboard' }, { label: 'Events' }]}
     >
       <div className="space-y-4">
@@ -264,6 +266,7 @@ export function AuditLogsPage(_props: { basePath?: '/admin' | '/hod' }) {
   return (
     <AppShell
       title="System Activity & Audit Control Centre"
+      hideAutoHeader
       breadcrumbs={[{ label: 'Admin', to: '/admin/dashboard' }, { label: 'Audit Logs' }]}
     >
       <div className="space-y-5">

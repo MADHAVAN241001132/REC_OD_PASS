@@ -264,7 +264,7 @@ export function ProfilePage() {
   };
 
   return (
-    <AppShell title="My Profile & Security">
+    <AppShell title="My Profile & Security" hideAutoHeader>
       <div className="space-y-4">
         <PageHeaderBanner
           title={user.full_name}

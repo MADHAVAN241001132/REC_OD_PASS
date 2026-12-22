@@ -320,6 +320,7 @@ export function RoleAssignmentsPage() {
   return (
     <AppShell
       title="Role & Mentor Assignments"
+      hideAutoHeader
       breadcrumbs={[
         { label: 'Admin', to: '/admin/dashboard' },
         { label: 'Role & Mentor Assignments' },

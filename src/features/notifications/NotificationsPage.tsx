@@ -80,7 +80,7 @@ export function NotificationsPage() {
   const rows = (notifsQuery.data ?? []).filter((n) => (filter === 'unread' ? !n.is_read : true));
 
   return (
-    <AppShell title="Notification Centre">
+    <AppShell title="Notification Centre" hideAutoHeader>
       <div className="space-y-4">
         <PageHeaderBanner
           title="Notification Centre"

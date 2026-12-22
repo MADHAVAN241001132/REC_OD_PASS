@@ -121,6 +121,7 @@ export function AcademicManagementHub() {
   return (
     <AppShell
       title="Academic Management"
+      hideAutoHeader
       breadcrumbs={[
         { label: 'Admin', to: '/admin/dashboard' },
         { label: 'Academic Management' },

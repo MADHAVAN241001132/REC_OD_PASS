@@ -69,7 +69,7 @@ export function AhodDashboard() {
   const revoked = all.filter((o) => o.status === 'revoked');
 
   return (
-    <AppShell title="AHOD Dashboard">
+    <AppShell title="AHOD Dashboard" hideAutoHeader>
       <div className="space-y-6">
         <PageHeaderBanner
           title="Department OD Review Centre"

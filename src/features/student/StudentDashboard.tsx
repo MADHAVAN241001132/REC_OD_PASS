@@ -131,7 +131,7 @@ export function StudentDashboard() {
   const livePass = activePasses[0] ?? upcomingPasses[0];
 
   return (
-    <AppShell title="Student Dashboard">
+    <AppShell title="Student Dashboard" hideAutoHeader>
       <div className="space-y-6">
         <PageHeaderBanner
           title={`Welcome Back, ${st?.full_name || user?.full_name || 'Student'}`}

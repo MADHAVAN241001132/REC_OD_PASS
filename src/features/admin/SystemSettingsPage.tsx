@@ -169,6 +169,7 @@ export function SystemSettingsPage() {
   return (
     <AppShell
       title="System Settings & Policies"
+      hideAutoHeader
       breadcrumbs={[{ label: 'Admin', to: '/admin/dashboard' }, { label: 'System Settings' }]}
       hasUnsavedChanges={isDirty}
     >

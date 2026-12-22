@@ -108,7 +108,7 @@ export function ClassInchargeDashboard() {
   const upcomingOd = classOds.filter((o) => o.status === 'hod_approved' && o.start_date > todayIST);
 
   return (
-    <AppShell title="Class Incharge Dashboard">
+    <AppShell title="Class Incharge Dashboard" hideAutoHeader>
       <div className="space-y-6">
         <PageHeaderBanner
           title="Class Management Centre"

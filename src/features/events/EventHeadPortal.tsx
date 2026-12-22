@@ -93,7 +93,7 @@ export function EventHeadDashboard() {
   const eventOds = (odsQuery.data ?? []).filter((o) => o.od_type === 'event');
 
   return (
-    <AppShell title="Event Head Dashboard">
+    <AppShell title="Event Head Dashboard" hideAutoHeader>
       <div className="space-y-6">
         <PageHeaderBanner
           title="Event Management Centre"

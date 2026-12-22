@@ -195,7 +195,7 @@ export function AdminSupportPage() {
   };
 
   return (
-    <AppShell title="Support Management">
+    <AppShell title="Support Management" hideAutoHeader>
       <div className="space-y-5">
         <PageHeaderBanner
           title="IT Department Support Management Centre"

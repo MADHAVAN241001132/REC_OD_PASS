@@ -135,6 +135,7 @@ export function StudentEventsPage() {
   return (
     <AppShell
       title="Available Institutional Events"
+      hideAutoHeader
       breadcrumbs={[
         { label: 'Student', to: '/student/dashboard' },
         { label: 'Available Events' },

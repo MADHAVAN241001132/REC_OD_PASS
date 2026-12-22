@@ -57,6 +57,7 @@ export function NotificationLogsPage() {
   return (
     <AppShell
       title="Notification Generation Logs"
+      hideAutoHeader
       breadcrumbs={[
         { label: 'Admin', to: '/admin/dashboard' },
         { label: 'Notification Logs' },

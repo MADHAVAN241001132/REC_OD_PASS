@@ -115,7 +115,7 @@ export function FacultyDashboard() {
     ).size;
 
   return (
-    <AppShell title="Faculty Dashboard">
+    <AppShell title="Faculty Dashboard" hideAutoHeader>
       <div className="space-y-6">
         <PageHeaderBanner
           title="Academic and Teaching Overview"

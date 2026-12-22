@@ -204,6 +204,7 @@ export function TimetableManagementPage() {
   return (
     <AppShell
       title="Centralized Timetable Engine"
+      hideAutoHeader
       breadcrumbs={[
         { label: 'Admin', to: '/admin/dashboard' },
         { label: 'Academic', to: '/admin/academic' },

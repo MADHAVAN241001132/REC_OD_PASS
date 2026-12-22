@@ -292,6 +292,7 @@ export function UserManagementPage() {
   return (
     <AppShell
       title="User Management"
+      hideAutoHeader
       breadcrumbs={[
         { label: 'Admin', to: '/admin/dashboard' },
         { label: 'User Management' },

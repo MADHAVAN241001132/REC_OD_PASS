@@ -163,6 +163,7 @@ export function HodSignaturePage() {
   return (
     <AppShell
       title="HOD Digital Signature"
+      hideAutoHeader
       breadcrumbs={[{ label: 'HOD', to: '/hod/dashboard' }, { label: 'Digital Signature' }]}
     >
       <div className="max-w-3xl mx-auto space-y-6">

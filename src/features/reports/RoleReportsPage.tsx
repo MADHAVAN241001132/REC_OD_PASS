@@ -477,6 +477,7 @@ export function RoleReportsPage({
   return (
     <AppShell
       title="Reports & Official Exports"
+      hideAutoHeader
       breadcrumbs={[
         { label: role.replace(/_/g, ' ').toUpperCase(), to: `${basePath}/dashboard` },
         { label: 'Reports & Exports' },

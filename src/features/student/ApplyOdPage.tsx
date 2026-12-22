@@ -266,6 +266,7 @@ export function ApplyOdPage() {
   return (
     <AppShell
       title={editId ? 'Edit OD Application' : 'Apply for Individual OD'}
+      hideAutoHeader
       breadcrumbs={[
         { label: 'Student', to: '/student/dashboard' },
         { label: editId ? 'Edit OD' : 'Apply for OD' },

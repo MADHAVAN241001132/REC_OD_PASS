@@ -140,7 +140,7 @@ export function MentorDashboard() {
   const rejectedByMe = menteeOds.filter((o) => o.status === 'rejected' && o.rejected_role === 'mentor');
 
   return (
-    <AppShell title="Mentor Dashboard">
+    <AppShell title="Mentor Dashboard" hideAutoHeader>
       <div className="space-y-6">
         <PageHeaderBanner
           title="Mentee Management Centre"
