@@ -22,6 +22,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { ReasonInputModal } from '@/components/shared/ThemedModals';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,7 +65,6 @@ import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
 import type { OdApplication } from '@/types/domain';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
-import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { compareStudentAttendanceOrder, extractErrorMessage, getISTParts } from '@/lib/utils';
 
 export function EventHeadDashboard() {
@@ -576,6 +577,7 @@ export function ManageEventParticipantsPage() {
   const [selectedToAdd, setSelectedToAdd] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [revokeModalOpen, setRevokeModalOpen] = useState(false);
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [conflictDialog, setConflictDialog] = useState<{
     addedCount: number;
@@ -759,13 +761,13 @@ export function ManageEventParticipantsPage() {
                     onClick={async () => {
                       setSubmitting(true);
                       try {
-                        const { data, error } = await supabase.rpc('event_head_submit_consolidated_od', {
+                        const { data, error } = await supabase.rpc('submit_event_od_participants', {
                           p_event_id: ev.id,
                         });
                         if (error) throw error;
                         const res = data as { participant_count?: number };
                         toast.success(
-                          `Consolidated Event OD submitted to HOD (${res?.participant_count ?? 0} participants).`,
+                          `Event OD submitted to AHOD for review (${res?.participant_count ?? 0} participants).`,
                         );
                         await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
                         await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
@@ -777,39 +779,17 @@ export function ManageEventParticipantsPage() {
                     }}
                   >
                     <Send className="h-4 w-4" />
-                    {submitting ? 'Submitting...' : 'Submit Consolidated Event OD to HOD'}
+                    {submitting ? 'Submitting...' : 'Submit Event OD to AHOD'}
                   </Button>
                 )}
-              {ev.status === 'pending_hod' && (
+              {ev.status === 'pending_ahod' && (
                 <Button
                   size="sm"
                   variant="destructive"
                   disabled={submitting}
-                  onClick={async () => {
-                    const reason = window.prompt(
-                      'Enter mandatory revocation reason (min 5 characters):',
-                    );
-                    if (!reason || reason.trim().length < 5) {
-                      toast.error('Revocation cancelled: reason must be at least 5 characters.');
-                      return;
-                    }
-                    setSubmitting(true);
-                    try {
-                      const { error } = await supabase.rpc('event_head_revoke_submission', {
-                        p_event_id: ev.id,
-                        p_reason: reason.trim(),
-                      });
-                      if (error) throw error;
-                      toast.success('Submission revoked and returned to editable state.');
-                      await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
-                    } catch (err) {
-                      toast.error(extractErrorMessage(err));
-                    } finally {
-                      setSubmitting(false);
-                    }
-                  }}
+                  onClick={() => setRevokeModalOpen(true)}
                 >
-                  Revoke OD Submission
+                  Withdraw OD Submission
                 </Button>
               )}
               <Button
@@ -1007,6 +987,26 @@ export function ManageEventParticipantsPage() {
             )}
           </DialogContent>
         </Dialog>
+
+        <ReasonInputModal
+          open={revokeModalOpen}
+          onOpenChange={setRevokeModalOpen}
+          title="Withdraw Event OD Submission"
+          description="Withdraw eligible participant OD applications while pending AHOD review."
+          contextLabel="Event Head Withdrawal"
+          confirmLabel="Confirm Withdrawal"
+          onSubmit={async (reason) => {
+            if (!ev) return;
+            const { error } = await supabase.rpc('event_head_revoke_submission', {
+              p_event_id: ev.id,
+              p_reason: reason,
+            });
+            if (error) throw error;
+            toast.success('Submission withdrawn and returned to editable state.');
+            await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
+            await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
+          }}
+        />
 
         <Dialog open={Boolean(conflictDialog)} onOpenChange={(o) => !o && setConflictDialog(null)}>
           <DialogContent>

@@ -12,6 +12,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import {
   CardSkeleton,
   EmptyStateCard,
@@ -324,6 +325,13 @@ export function RoleAssignmentsPage() {
         { label: 'Role & Mentor Assignments' },
       ]}
     >
+      <div className="space-y-4">
+        <PageHeaderBanner
+          title="IT Department Role & Mentor Assignments"
+          description="Manage Class Incharges, Mentor–Mentee allocations, AHOD/HOD authorities, and multi-role staff assignments."
+          roleLabel="Admin Role Control"
+          icon={UserCheck}
+        />
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
@@ -720,6 +728,7 @@ export function RoleAssignmentsPage() {
             </div>
           </div>
         )}
+      </div>
       </div>
     </AppShell>
   );

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -81,6 +82,12 @@ export function NotificationsPage() {
   return (
     <AppShell title="Notification Centre">
       <div className="space-y-4">
+        <PageHeaderBanner
+          title="Notification Centre"
+          description="Real-time updates on OD approvals, event submissions, digital passes, and support ticket replies."
+          roleLabel="Personal Alerts"
+          icon={Bell}
+        />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex gap-2">
             <Button

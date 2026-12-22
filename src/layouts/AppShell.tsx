@@ -20,6 +20,8 @@ import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { PwaBanners } from '@/features/pwa/PwaHooksAndBanners';
 import { RECLogo } from '@/components/shared/RECLogo';
 import { ProfileDropdown } from '@/components/shared/ProfileDropdown';
+import { RoleSwitcherDropdown } from '@/components/shared/RoleSwitcherDropdown';
+import { ConfirmationModal } from '@/components/shared/ThemedModals';
 import type { AppRole } from '@/types/domain';
 
 const DASHBOARD_ROOT_PATHS = new Set<string>([
@@ -45,6 +47,7 @@ export function AppShell({
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [unsavedConfirmOpen, setUnsavedConfirmOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -105,17 +108,17 @@ export function AppShell({
     if (nextRole === user.role) return;
     switchRole(nextRole);
     setDrawerOpen(false);
+    if (isSupabaseConfigured) {
+      void supabase.rpc('log_auth_or_workspace_event', {
+        p_action: 'switch_role',
+        p_active_role: nextRole,
+        p_details: { from_role: user.role, to_role: nextRole },
+      });
+    }
     navigate(ROLE_HOME_ROUTES[nextRole], { replace: true });
   };
 
-  const handleBack = () => {
-    if (hasUnsavedChanges) {
-      const confirmed = window.confirm(
-        'You have unsaved changes. Are you sure you want to leave this page?',
-      );
-      if (!confirmed) return;
-    }
-
+  const navigateBackNow = () => {
     if (backTo) {
       navigate(backTo);
       return;
@@ -131,6 +134,14 @@ export function AppShell({
     } else {
       navigate(homeRoute);
     }
+  };
+
+  const handleBack = () => {
+    if (hasUnsavedChanges) {
+      setUnsavedConfirmOpen(true);
+      return;
+    }
+    navigateBackNow();
   };
 
   const handleLogout = async () => {
@@ -302,24 +313,13 @@ export function AppShell({
               )}
 
               {hasMultipleRoles && (
-                <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-[#E7B4FF] bg-[#F3E8FA] px-2.5 py-1">
-                  <ArrowLeftRight className="h-3.5 w-3.5 text-[#681B91]" />
-                  <label htmlFor="desktop-role-switcher" className="sr-only">
-                    Switch Active Role
-                  </label>
-                  <select
-                    id="desktop-role-switcher"
-                    aria-label="Switch Active Role"
-                    value={user.role}
-                    onChange={(e) => handleRoleSwitch(e.target.value as AppRole)}
-                    className="bg-transparent text-xs font-bold text-[#681B91] focus:outline-none cursor-pointer pr-1"
-                  >
-                    {user.roles.map((r) => (
-                      <option key={r.role} value={r.role}>
-                        {ROLE_LABELS[r.role]}
-                      </option>
-                    ))}
-                  </select>
+                <div className="hidden sm:block">
+                  <RoleSwitcherDropdown
+                    roles={user.roles.map((r) => r.role)}
+                    activeRole={user.role}
+                    onSelectRole={handleRoleSwitch}
+                    compact
+                  />
                 </div>
               )}
 
@@ -528,6 +528,19 @@ export function AppShell({
           </div>
         </aside>
       </div>
+      <ConfirmationModal
+        open={unsavedConfirmOpen}
+        onOpenChange={setUnsavedConfirmOpen}
+        title="Unsaved Changes"
+        description="You have unsaved changes on this page. Leaving now will discard them."
+        contextLabel="Navigation Warning"
+        confirmLabel="Leave Page"
+        variant="warning"
+        onConfirm={() => {
+          setUnsavedConfirmOpen(false);
+          navigateBackNow();
+        }}
+      />
     </div>
   );
 }

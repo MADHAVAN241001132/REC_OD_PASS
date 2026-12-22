@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CheckCircle2, Lock, Plus, RotateCcw, Save, ShieldCheck } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -171,6 +172,13 @@ export function SystemSettingsPage() {
       breadcrumbs={[{ label: 'Admin', to: '/admin/dashboard' }, { label: 'System Settings' }]}
       hasUnsavedChanges={isDirty}
     >
+      <div className="space-y-4">
+        <PageHeaderBanner
+          title="System Settings & Institutional Policies"
+          description="Configure REC PassProof timezone, OD revocation policies, proof-view enforcement, and security defaults."
+          roleLabel="Admin Configuration"
+          icon={ShieldCheck}
+        />
       <div className="max-w-5xl mx-auto space-y-6">
         {settingsQuery.isLoading ? (
           <CardSkeleton count={4} />
@@ -435,6 +443,7 @@ export function SystemSettingsPage() {
             )}
           </>
         )}
+      </div>
       </div>
     </AppShell>
   );

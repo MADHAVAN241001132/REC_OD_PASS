@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -61,6 +62,13 @@ export function NotificationLogsPage() {
         { label: 'Notification Logs' },
       ]}
     >
+      <div className="space-y-4">
+        <PageHeaderBanner
+          title="Faculty OD Notification Logs"
+          description="Inspect automated faculty OD alerts generated after HOD approvals and retry failed deliveries."
+          roleLabel="Admin Notification Logs"
+          icon={RefreshCw}
+        />
       {logsQuery.isLoading ? (
         <CardSkeleton count={4} />
       ) : logsQuery.isError ? (
@@ -169,6 +177,7 @@ export function NotificationLogsPage() {
           })}
         </ResponsiveCardGrid>
       )}
+      </div>
     </AppShell>
   );
 }

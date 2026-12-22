@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import { Pencil, Plus, Save, ShieldCheck, ShieldOff, UserCog } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,6 +26,7 @@ import {
   ResponsiveCardGrid,
 } from '@/components/shared/cards';
 import { ViewModeToggle, useViewModePreference } from '@/components/shared/ViewModeToggle';
+import { DesignationDropdown } from '@/components/shared/DesignationDropdown';
 import {
   AdvancedFilters,
   EMPTY_FILTERS,
@@ -64,6 +66,7 @@ const createUserSchema = z
     section: z.string().optional(),
     class_id: z.string().optional(),
     date_of_birth: z.string().optional(),
+    designation: z.string().optional(),
     password: z.string().optional(),
   })
   .superRefine((val, ctx) => {
@@ -104,6 +107,8 @@ export function UserManagementPage() {
     email: string;
     phone_number?: string | null;
     address?: string | null;
+    designation?: string | null;
+    isStaff?: boolean;
   } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
 
@@ -117,16 +122,18 @@ export function UserManagementPage() {
           .select('id, full_name, email, phone_number, address, is_active, must_change_password, created_at, user_roles(role, is_active, is_primary)')
           .order('created_at', { ascending: false }),
         supabase.from('students').select('user_id, roll_no'),
-        supabase.from('faculty').select('user_id, staff_id'),
+        supabase.from('faculty').select('user_id, staff_id, designation'),
       ]);
       if (error) throw error;
 
       const codeByUser = new Map<string, string>();
+      const desigByUser = new Map<string, string>();
       for (const s of stuIds ?? []) {
         if (s.user_id && s.roll_no) codeByUser.set(s.user_id, s.roll_no);
       }
       for (const f of facIds ?? []) {
         if (f.user_id && f.staff_id) codeByUser.set(f.user_id, f.staff_id);
+        if (f.user_id && f.designation) desigByUser.set(f.user_id, f.designation);
       }
 
       return (data ?? [])
@@ -144,6 +151,8 @@ export function UserManagementPage() {
             role: (uniqueRoles[0] ?? 'student') as AppRole,
             roles: uniqueRoles.length > 0 ? uniqueRoles : (['student'] as AppRole[]),
             identifierCode: codeByUser.get(p.id) ?? '',
+            designation: desigByUser.get(p.id) ?? '',
+            isStaff: !uniqueRoles.includes('student'),
           };
         })
         // Requirement 1: Exclude Admin accounts completely from User Management
@@ -160,6 +169,7 @@ export function UserManagementPage() {
     register,
     handleSubmit,
     watch,
+    setValue,
     resetField,
     reset,
     formState: { errors, isSubmitting },
@@ -228,6 +238,15 @@ export function UserManagementPage() {
         p_address: editUser.address || null,
       });
       if (error) throw error;
+
+      if (editUser.isStaff && editUser.designation?.trim()) {
+        const { error: dErr } = await supabase.rpc('admin_update_faculty_designation', {
+          p_user_id: editUser.id,
+          p_designation: editUser.designation.trim(),
+        });
+        if (dErr) throw dErr;
+      }
+
       toast.success(`Profile updated for ${editUser.full_name}.`);
       setEditUser(null);
       await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
@@ -279,6 +298,13 @@ export function UserManagementPage() {
       ]}
     >
       <div className="space-y-4">
+        <PageHeaderBanner
+          title="IT Department User Management"
+          description="Provision, search, filter, and manage student and staff accounts, designations, and active status."
+          roleLabel="Admin User Control"
+          icon={UserCog}
+          metrics={[{ label: 'Matching Users', value: filtered.length }]}
+        />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <ViewModeToggle mode={viewMode} onChange={setViewMode} />
           <Button
@@ -411,6 +437,8 @@ export function UserManagementPage() {
                           email: u.email,
                           phone_number: (u as { phone_number?: string | null }).phone_number ?? '',
                           address: (u as { address?: string | null }).address ?? '',
+                          designation: (u as { designation?: string }).designation ?? '',
+                          isStaff: (u as { isStaff?: boolean }).isStaff ?? false,
                         })
                       }
                     >
@@ -672,6 +700,16 @@ export function UserManagementPage() {
 
             {selectedRole !== 'student' && (
               <div className="space-y-1">
+                <Label>Staff Designation</Label>
+                <DesignationDropdown
+                  value={watch('designation') ?? ''}
+                  onChange={(next) => setValue('designation', next)}
+                />
+              </div>
+            )}
+
+            {selectedRole !== 'student' && (
+              <div className="space-y-1">
                 <Label htmlFor="email">Official Email</Label>
                 <Input id="email" type="email" placeholder="user@rajalakshmi.edu.in" {...register('email')} />
                 {errors.email && <p className="text-xs text-status-rejected">{errors.email.message}</p>}
@@ -767,6 +805,15 @@ export function UserManagementPage() {
                   onChange={(e) => setEditUser({ ...editUser, address: e.target.value })}
                 />
               </div>
+              {editUser.isStaff && (
+                <div className="space-y-1">
+                  <Label>Staff Designation</Label>
+                  <DesignationDropdown
+                    value={editUser.designation ?? ''}
+                    onChange={(next) => setEditUser({ ...editUser, designation: next })}
+                  />
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" size="sm" onClick={() => setEditUser(null)} disabled={editSaving}>
                   Cancel

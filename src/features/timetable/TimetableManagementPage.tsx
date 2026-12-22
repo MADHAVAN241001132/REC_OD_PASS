@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertTriangle, Calendar, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -209,6 +210,13 @@ export function TimetableManagementPage() {
         { label: 'Timetable Engine' },
       ]}
     >
+      <div className="space-y-4">
+        <PageHeaderBanner
+          title="Flexible IT Timetable Engine"
+          description="Manage subject-enrollment, teaching-group, and lab-batch timetable sessions with real-time conflict detection."
+          roleLabel="Admin Timetable Control"
+          icon={Calendar}
+        />
       <div className="space-y-6">
         {/* Class & Version Selector */}
         <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -439,6 +447,7 @@ export function TimetableManagementPage() {
             description="Choose a department class above to view, edit, validate conflicts, and publish timetable versions."
           />
         )}
+      </div>
       </div>
     </AppShell>
   );

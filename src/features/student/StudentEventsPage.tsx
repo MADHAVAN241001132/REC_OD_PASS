@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Calendar, CheckCircle2, Clock, Image as ImageIcon, Lock, MapPin, Sparkles, Users } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -140,6 +141,12 @@ export function StudentEventsPage() {
       ]}
     >
       <div className="space-y-4">
+        <PageHeaderBanner
+          title="Available Institutional Events"
+          description="Browse upcoming workshops, symposiums, and department events and register for OD-eligible participation."
+          roleLabel="Student Events"
+          icon={Sparkles}
+        />
         <div className="rounded-xl border border-border-subtle bg-surface-white p-3.5 shadow-rec-card grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
           <input
             type="search"

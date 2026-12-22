@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CheckCircle2, Eraser, PenTool, RotateCcw, Upload } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -165,6 +166,12 @@ export function HodSignaturePage() {
       breadcrumbs={[{ label: 'HOD', to: '/hod/dashboard' }, { label: 'Digital Signature' }]}
     >
       <div className="max-w-3xl mx-auto space-y-6">
+        <PageHeaderBanner
+          title="HOD Digital Signature Management"
+          description="Draw or upload your official transparent signature for embedding on approved digital OD passes and PDFs."
+          roleLabel="HOD Authority"
+          icon={PenTool}
+        />
         {/* Current Active Signature Card */}
         <section className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3">
           <div className="flex items-center justify-between gap-2">

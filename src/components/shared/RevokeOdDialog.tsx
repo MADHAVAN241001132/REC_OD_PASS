@@ -27,9 +27,11 @@ export function RevokeOdDialog({
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const isFinalHodRevocation = od?.status === 'hod_approved';
+
   const handleConfirm = async () => {
-    if (!od || reason.trim().length < 10) {
-      toast.error('Revocation reason must be at least 10 characters.');
+    if (!od || reason.trim().length < 5) {
+      toast.error('Reason must be at least 5 characters.');
       return;
     }
     setBusy(true);
@@ -40,7 +42,11 @@ export function RevokeOdDialog({
         p_acting_role: actingRole,
       });
       if (error) throw error;
-      toast.success('OD application/pass revoked and all affected dashboards notified.');
+      toast.success(
+        isFinalHodRevocation
+          ? 'OD pass revoked and all affected dashboards notified.'
+          : 'Approval withdrawn and application returned to previous pending stage.',
+      );
       setReason('');
       onClose();
       await onRevoked();
@@ -57,11 +63,12 @@ export function RevokeOdDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[#D32F2F]">
             <ShieldAlert className="h-5 w-5" />
-            <span>Revoke OD Application / Pass</span>
+            <span>{isFinalHodRevocation ? 'Revoke Final OD Pass' : 'Withdraw Stage Approval'}</span>
           </DialogTitle>
           <DialogDescription>
-            This immediately invalidates any issued digital pass, live QR verification, and timetable
-            OD exemptions while preserving the full audit trail.
+            {isFinalHodRevocation
+              ? 'This permanently invalidates the digital pass, live QR verification, and timetable OD exemptions before the OD start date.'
+              : 'This withdraws your active approval and returns the application to the previous pending stage while preserving audit history.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -92,7 +99,7 @@ export function RevokeOdDialog({
               rows={3}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Enter mandatory revocation reason (minimum 10 characters)..."
+              placeholder="Enter mandatory reason (minimum 5 characters)..."
               className="w-full rounded-lg border border-border-subtle p-2.5 text-xs"
             />
 
@@ -104,10 +111,10 @@ export function RevokeOdDialog({
                 type="button"
                 variant="destructive"
                 size="sm"
-                disabled={busy || reason.trim().length < 10}
+                disabled={busy || reason.trim().length < 5}
                 onClick={() => void handleConfirm()}
               >
-                {busy ? 'Revoking...' : 'Confirm Revocation'}
+                {busy ? 'Processing...' : isFinalHodRevocation ? 'Confirm Revocation' : 'Withdraw Approval'}
               </Button>
             </div>
           </div>

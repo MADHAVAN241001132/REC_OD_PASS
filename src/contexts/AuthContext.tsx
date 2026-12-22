@@ -278,6 +278,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setSession(authData.session);
       setUser(loaded);
+      void supabase.rpc('log_auth_or_workspace_event', {
+        p_action: 'login',
+        p_active_role: loaded.role,
+        p_details: { roles: loaded.roles.map((r) => r.role) },
+      });
       return {
         role: loaded.role,
         roles: loaded.roles,
@@ -288,6 +293,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    if (isSupabaseConfigured && user?.id) {
+      await supabase.rpc('log_auth_or_workspace_event', {
+        p_action: 'logout',
+        p_active_role: user.role,
+      });
+    }
     if (typeof window !== 'undefined' && user?.id) {
       window.localStorage.removeItem(`${ACTIVE_ROLE_STORAGE_PREFIX}${user.id}`);
     }
@@ -295,7 +306,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     queryClient.clear();
     setSession(null);
     setUser(null);
-  }, [queryClient, user?.id]);
+  }, [queryClient, user?.id, user?.role]);
 
   return (
     <AuthContext.Provider

@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Calendar, ClipboardList, Pencil, QrCode, RefreshCw, Trash2 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
+import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
@@ -46,14 +47,14 @@ export function StudentRecordsPage() {
   const initialStatuses: OdStatus[] =
     statusParam === 'pending'
       ? [
-          'pending_class_incharge',
-          'pending_mentor',
-          'pending_event_head',
-          'pending_ahod',
-          'pending_hod',
-          'pending_department',
-          'department_approved',
-        ]
+        'pending_class_incharge',
+        'pending_mentor',
+        'pending_event_head',
+        'pending_ahod',
+        'pending_hod',
+        'pending_department',
+        'department_approved',
+      ]
       : statusParam
         ? [statusParam as OdStatus]
         : [];
@@ -137,6 +138,13 @@ export function StudentRecordsPage() {
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My OD Records' }]}
     >
       <div className="space-y-4">
+        <PageHeaderBanner
+          title="My OD Records"
+          description="Track all your submitted OD applications, review stage-by-stage approvals, and edit or cancel unapproved requests."
+          roleLabel="Student OD Tracking"
+          icon={ClipboardList}
+          metrics={[{ label: 'Matching Records', value: filtered.length }]}
+        />
         <AdvancedFilters
           value={filters}
           onChange={setFilters}
@@ -382,6 +390,13 @@ export function StudentPassesPage() {
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My Passes' }]}
     >
       <div className="space-y-4">
+        <PageHeaderBanner
+          title="My Digital OD Passes"
+          description="Access your HOD-approved digital OD passes, QR verification tokens, and downloadable PDFs."
+          roleLabel="Verified Digital Passes"
+          icon={QrCode}
+          metrics={[{ label: 'Issued Passes', value: visiblePasses.length }]}
+        />
         <AdvancedFilters
           value={{
             ...EMPTY_FILTERS,
@@ -516,20 +531,28 @@ export function StudentTimetablePage() {
       title="My Class Timetable"
       breadcrumbs={[{ label: 'Student', to: '/student/dashboard' }, { label: 'My Timetable' }]}
     >
-      {ttQuery.isLoading ? (
-        <CardSkeleton count={4} />
-      ) : (ttQuery.data ?? []).length === 0 ? (
-        <EmptyStateCard
-          title="No timetable periods published"
-          description="Ask your Class Incharge or System Administrator to publish your class timetable."
+      <div className="space-y-4">
+        <PageHeaderBanner
+          title="My Personal Timetable"
+          description="Dynamic timetable generated from your actual subject enrollments, teaching groups, and lab batches with approved OD overlays."
+          roleLabel="Student Schedule"
+          icon={Calendar}
         />
-      ) : (
-        <WeeklyTimetableGrid
-          mode="student"
-          periods={ttQuery.data ?? []}
-          studentPasses={approvedPasses}
-        />
-      )}
+        {ttQuery.isLoading ? (
+          <CardSkeleton count={4} />
+        ) : (ttQuery.data ?? []).length === 0 ? (
+          <EmptyStateCard
+            title="No timetable periods published"
+            description="Ask your Class Incharge or System Administrator to publish your class timetable."
+          />
+        ) : (
+          <WeeklyTimetableGrid
+            mode="student"
+            periods={ttQuery.data ?? []}
+            studentPasses={approvedPasses}
+          />
+        )}
+      </div>
     </AppShell>
   );
 }

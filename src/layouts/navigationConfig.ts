@@ -13,6 +13,7 @@ import {
   GraduationCap,
   Home,
   LayoutDashboard,
+  LifeBuoy,
   PenTool,
   QrCode,
   Settings,
@@ -48,6 +49,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'Notification Logs', to: '/admin/notification-logs', icon: Bell, mobilePrimary: true },
     { label: 'Audit Logs', to: '/admin/audit-logs', icon: Activity },
     { label: 'Reports', to: '/admin/reports', icon: FileSpreadsheet },
+    { label: 'Support Management', to: '/admin/support', icon: LifeBuoy },
     { label: 'System Settings', to: '/admin/settings', icon: Settings },
     { label: 'Profile', to: '/profile', icon: User, mobilePrimary: true },
   ],
@@ -60,6 +62,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'My Timetable', to: '/student/timetable', icon: Calendar },
     { label: 'Reports & Exports', to: '/student/reports', icon: FileText },
     { label: 'Notifications', to: '/notifications', icon: Bell, mobilePrimary: true },
+    { label: 'Help & Support', to: '/support', icon: LifeBuoy },
     { label: 'Profile', to: '/profile', icon: User },
   ],
   faculty: [
@@ -70,6 +73,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'Class Summary & Search', to: '/faculty/class-summary', icon: Users },
     { label: 'Verify OD Pass', to: '/faculty/verify', icon: QrCode, mobilePrimary: true },
     { label: 'Reports & Exports', to: '/faculty/reports', icon: FileText },
+    { label: 'Help & Support', to: '/support', icon: LifeBuoy },
     { label: 'Profile', to: '/profile', icon: User },
   ],
   class_incharge: [
@@ -82,6 +86,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'OD Analytics', to: '/class-incharge/analytics', icon: BarChart3 },
     { label: 'Reports & Exports', to: '/class-incharge/reports', icon: FileText },
     { label: 'Notifications', to: '/notifications', icon: Bell, mobilePrimary: true },
+    { label: 'Help & Support', to: '/support', icon: LifeBuoy },
     { label: 'Profile', to: '/profile', icon: User, mobilePrimary: true },
   ],
   mentor: [
@@ -94,6 +99,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'Mentee History', to: '/mentor/history', icon: ClipboardList },
     { label: 'Reports & Exports', to: '/mentor/reports', icon: FileText },
     { label: 'Notifications', to: '/notifications', icon: Bell, mobilePrimary: true },
+    { label: 'Help & Support', to: '/support', icon: LifeBuoy },
     { label: 'Profile', to: '/profile', icon: User, mobilePrimary: true },
   ],
   ahod: [
@@ -105,6 +111,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'Student Records', to: '/ahod/students', icon: GraduationCap },
     { label: 'Reports & Exports', to: '/ahod/reports', icon: FileText },
     { label: 'Notifications', to: '/notifications', icon: Bell, mobilePrimary: true },
+    { label: 'Help & Support', to: '/support', icon: LifeBuoy },
     { label: 'Profile', to: '/profile', icon: User, mobilePrimary: true },
   ],
   hod: [
@@ -116,8 +123,8 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'Revoked Passes', to: '/hod/revoked', icon: ShieldAlert },
     { label: 'Analytics', to: '/hod/analytics', icon: BarChart3 },
     { label: 'Reports', to: '/hod/reports', icon: FileText },
-    { label: 'Audit Logs', to: '/hod/audit-logs', icon: Activity },
     { label: 'Notifications', to: '/notifications', icon: Bell, mobilePrimary: true },
+    { label: 'Help & Support', to: '/support', icon: LifeBuoy },
     { label: 'Profile', to: '/profile', icon: User, mobilePrimary: true },
   ],
   event_head: [
@@ -130,6 +137,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'Rejected Records', to: '/event-head/rejected', icon: XCircle },
     { label: 'Revoked Passes', to: '/event-head/revoked', icon: ShieldAlert },
     { label: 'Notifications', to: '/notifications', icon: Bell, mobilePrimary: true },
+    { label: 'Help & Support', to: '/support', icon: LifeBuoy },
     { label: 'Profile', to: '/profile', icon: User, mobilePrimary: true },
   ],
 };

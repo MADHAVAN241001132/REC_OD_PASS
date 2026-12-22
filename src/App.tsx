@@ -97,6 +97,8 @@ import {
 
 import { VerifyPassPage } from '@/features/verification/VerifyPassPage';
 import { NotificationsPage } from '@/features/notifications/NotificationsPage';
+import { HelpSupportPage } from '@/features/support/HelpSupportPage';
+import { AdminSupportPage } from '@/features/admin/AdminSupportPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -129,6 +131,7 @@ export function App() {
               <Route path="/select-role" element={<RoleSelectionPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/support" element={<HelpSupportPage />} />
             </Route>
 
             {/* Admin Portal */}
@@ -150,6 +153,7 @@ export function App() {
               <Route path="/admin/notification-logs" element={<NotificationLogsPage />} />
               <Route path="/admin/audit-logs" element={<AuditLogsPage basePath="/admin" />} />
               <Route path="/admin/reports" element={<HodReportsPage basePath="/admin" />} />
+              <Route path="/admin/support" element={<AdminSupportPage />} />
               <Route path="/admin/settings" element={<SystemSettingsPage />} />
             </Route>
 
@@ -223,7 +227,6 @@ export function App() {
               <Route path="/hod/revoked" element={<HodApprovedAndRevokedPage mode="revoked" />} />
               <Route path="/hod/analytics" element={<HodAnalyticsPage basePath="/hod" />} />
               <Route path="/hod/reports" element={<HodReportsPage basePath="/hod" />} />
-              <Route path="/hod/audit-logs" element={<AuditLogsPage basePath="/hod" />} />
             </Route>
 
             {/* Event Head Portal */}
