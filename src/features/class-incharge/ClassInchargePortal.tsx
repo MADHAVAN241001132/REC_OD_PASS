@@ -100,7 +100,7 @@ export function ClassInchargeDashboard() {
     queryFn: () => fetchOdApplications(),
   });
 
-  const classOds = (odsQuery.data ?? []).filter((o) => o.class_id === cls?.id);
+  const classOds = (odsQuery.data ?? []).filter((o) => o.class_id === cls?.id && o.od_type !== 'event');
   const pendingQueue = classOds.filter((o) => o.status === 'pending_class_incharge');
   const onOdToday = classOds.filter(
     (o) => o.status === 'hod_approved' && o.start_date <= todayIST && o.end_date >= todayIST,
@@ -226,7 +226,7 @@ export function ClassInchargePendingPage() {
   });
 
   const pendingList = useMemo(
-    () => (odsQuery.data ?? []).filter((o) => !cls?.id || o.class_id === cls.id),
+    () => (odsQuery.data ?? []).filter((o) => o.od_type !== 'event' && (!cls?.id || o.class_id === cls.id)),
     [odsQuery.data, cls?.id],
   );
   const prb = useProofReviewAndBulk(user?.id, 'class_incharge');

@@ -270,7 +270,7 @@ export function MentorPendingPage() {
   });
 
   const pendingList = useMemo(
-    () => (odsQuery.data ?? []).filter((o) => menteeIds.has(o.student_id)),
+    () => (odsQuery.data ?? []).filter((o) => o.od_type !== 'event' && menteeIds.has(o.student_id)),
     [odsQuery.data, menteeIds],
   );
   const prb = useProofReviewAndBulk(user?.id, 'mentor');

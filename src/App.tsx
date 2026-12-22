@@ -61,7 +61,6 @@ import {
 import { RoleReportsPage } from '@/features/reports/RoleReportsPage';
 
 import {
-  CreateEventPage,
   EventHeadDashboard,
   EventHeadRecordsPage,
   EventHeadRetrospectivePage,
@@ -69,6 +68,7 @@ import {
   ManageEventParticipantsPage,
   MyEventsPage,
 } from '@/features/events/EventHeadPortal';
+import { CreateEventWizard } from '@/features/events/CreateEventWizard';
 import { EventWiseApprovalCenter } from '@/features/events/EventWiseApprovalCenter';
 
 import {
@@ -236,11 +236,11 @@ export function App() {
             <Route element={<ProtectedRoute allowedRoles={['event_head']} />}>
               <Route path="/event-head/dashboard" element={<EventHeadDashboard />} />
               <Route path="/event-head/retrospective" element={<EventHeadRetrospectivePage />} />
-              <Route path="/event-head/create" element={<CreateEventPage />} />
+              <Route path="/event-head/create" element={<CreateEventWizard />} />
               <Route path="/event-head/events" element={<MyEventsPage />} />
               <Route
                 path="/event-head/events/:eventId/edit"
-                element={<CreateEventPage />}
+                element={<CreateEventWizard />}
               />
               <Route
                 path="/event-head/events/:eventId"

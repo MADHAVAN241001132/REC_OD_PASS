@@ -24,6 +24,7 @@ export function EventCard({
   event,
   counts,
   onManage,
+  actions,
 }: {
   event: {
     id: string;
@@ -38,30 +39,47 @@ export function EventCard({
   };
   counts?: { total: number; pending: number; approved: number; rejected: number };
   onManage?: () => void;
+  actions?: React.ReactNode;
 }) {
+  const friendlyStatus = event.status
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+
   return (
-    <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-col justify-between gap-3">
+    <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <Badge variant="lavender">{event.event_type.toUpperCase()}</Badge>
-          <h4 className="mt-2 text-base font-bold text-text-primary">{event.event_name}</h4>
+          <h4 className="mt-2 text-base font-bold text-text-primary break-words">{event.event_name}</h4>
           <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-text-muted">
-            <MapPin className="h-3.5 w-3.5" />
-            {event.venue}
+            <MapPin className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{event.venue}</span>
           </p>
         </div>
-        <Badge variant={event.status === 'submitted' ? 'approved' : 'pending'}>
-          {event.status.toUpperCase()}
+        <Badge
+          variant={
+            ['hod_approved', 'passes_issued', 'registration_open', 'published'].includes(event.status)
+              ? 'approved'
+              : ['cancelled', 'rejected'].includes(event.status)
+                ? 'rejected'
+                : 'pending'
+          }
+          className="shrink-0"
+        >
+          {friendlyStatus}
         </Badge>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 rounded-lg bg-surface-container-low p-2.5 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-surface-container-low p-2.5 text-xs">
         <span className="inline-flex items-center gap-1">
-          <Calendar className="h-3.5 w-3.5 text-primary-container" />
-          {formatDateReadable(event.start_date)}
+          <Calendar className="h-3.5 w-3.5 text-primary-container shrink-0" />
+          <span>
+            {formatDateReadable(event.start_date)}
+            {event.end_date !== event.start_date ? ` – ${formatDateReadable(event.end_date)}` : ''}
+          </span>
         </span>
         <span className="inline-flex items-center gap-1">
-          <Clock className="h-3.5 w-3.5 text-primary-container" />
+          <Clock className="h-3.5 w-3.5 text-primary-container shrink-0" />
           {formatTime12h(event.start_time)} – {formatTime12h(event.end_time)}
         </span>
       </div>
@@ -87,11 +105,16 @@ export function EventCard({
         </div>
       )}
 
-      {onManage && (
-        <Button size="sm" onClick={onManage} className="w-full">
-          <Users className="h-4 w-4" />
-          Manage Event & Participants
-        </Button>
+      {(onManage || actions) && (
+        <div className="space-y-2 pt-1">
+          {onManage && (
+            <Button size="sm" onClick={onManage} className="w-full">
+              <Users className="h-4 w-4" />
+              Manage Event &amp; Participants
+            </Button>
+          )}
+          {actions}
+        </div>
       )}
     </div>
   );

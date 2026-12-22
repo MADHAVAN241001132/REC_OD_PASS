@@ -10,8 +10,11 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  Download,
   Eye,
   FilePlus2,
+  FileSpreadsheet,
+  FileText,
   Image as ImageIcon,
   Pencil,
   Plus,
@@ -67,6 +70,7 @@ import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
+import { exportEventRosterExcel, exportEventRosterPdf } from '@/utils/eventRosterExport';
 import type { OdApplication } from '@/types/domain';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { compareStudentAttendanceOrder, extractErrorMessage, getISTParts } from '@/lib/utils';
@@ -717,33 +721,32 @@ export function MyEventsPage() {
         ) : (
           <ResponsiveCardGrid variant="detail">
             {filteredEvents.map((ev) => (
-              <div key={ev.id} className="space-y-2">
-                <EventCard
-                  event={ev}
-                  onManage={() => navigate(`/event-head/events/${ev.id}`)}
-                />
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="flex-1"
-                    onClick={() => navigate(`/event-head/events/${ev.id}/edit`)}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit Event
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="flex-1"
-                    onClick={() => navigate(`/event-head/tracking`)}
-                  >
-                    Track OD
-                  </Button>
-                </div>
-              </div>
+              <EventCard
+                key={ev.id}
+                event={ev}
+                onManage={() => navigate(`/event-head/events/${ev.id}`)}
+                actions={
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/event-head/events/${ev.id}/edit`)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit Event
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/event-head/tracking`)}
+                    >
+                      Track OD
+                    </Button>
+                  </div>
+                }
+              />
             ))}
           </ResponsiveCardGrid>
         )}
@@ -755,12 +758,15 @@ export function MyEventsPage() {
 export function ManageEventParticipantsPage() {
   const { eventId } = useParams();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const [search, setSearch] = useState('');
   const [participantFilter, setParticipantFilter] = useState<'all' | 'active' | 'withdrawn' | 'self' | 'assigned' | 'cancelled'>('all');
   const [selectedToAdd, setSelectedToAdd] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [revokeModalOpen, setRevokeModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [rosterSearch, setRosterSearch] = useState('');
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [conflictDialog, setConflictDialog] = useState<{
     addedCount: number;
@@ -811,10 +817,22 @@ export function ManageEventParticipantsPage() {
       if (participantFilter === 'assigned') return p.registration_source === 'event_head_added';
       return true;
     })
+    .filter((p) => {
+      const q = rosterSearch.trim().toLowerCase();
+      if (!q) return true;
+      const st = p.students as { full_name?: string; roll_no?: string } | null;
+      return (
+        (st?.full_name ?? '').toLowerCase().includes(q) ||
+        (st?.roll_no ?? '').toLowerCase().includes(q)
+      );
+    })
     .sort((a, b) => {
-      const sa = a.students as { roll_no?: string } | null;
-      const sb = b.students as { roll_no?: string } | null;
-      return compareStudentAttendanceOrder({ roll_no: sa?.roll_no }, { roll_no: sb?.roll_no });
+      const sa = a.students as { roll_no?: string; full_name?: string } | null;
+      const sb = b.students as { roll_no?: string; full_name?: string } | null;
+      return compareStudentAttendanceOrder(
+        { roll_no: sa?.roll_no, full_name: sa?.full_name },
+        { roll_no: sb?.roll_no, full_name: sb?.full_name },
+      );
     });
   const candidateStudents = (studentsQuery.data ?? [])
     .filter((s) => !existingIds.has(s.id))
@@ -978,22 +996,10 @@ export function ManageEventParticipantsPage() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() =>
-                  exportRecordsToCsv(
-                    `event_participants_${ev.event_name.replace(/\s+/g, '_')}.csv`,
-                    (participantsQuery.data ?? []).map((p) => {
-                      const st = p.students as { roll_no?: string; full_name?: string } | null;
-                      return {
-                        roll_no: st?.roll_no ?? '',
-                        student_name: st?.full_name ?? '',
-                        registration_status: p.registration_status ?? 'registered',
-                        od_status: p.status ?? '',
-                      };
-                    }),
-                  )
-                }
+                onClick={() => setExportModalOpen(true)}
               >
-                Export Participants CSV
+                <Download className="h-3.5 w-3.5" />
+                Export Participants ({filteredRoster.length})
               </Button>
             </div>
           </div>
@@ -1094,6 +1100,12 @@ export function ManageEventParticipantsPage() {
                 </button>
               ))}
             </div>
+            <Input
+              placeholder="Search roster by name or register number..."
+              value={rosterSearch}
+              onChange={(e) => setRosterSearch(e.target.value)}
+              className="h-9 text-xs"
+            />
             {filteredRoster.length === 0 ? (
               <p className="text-xs text-text-muted">No participants match this filter.</p>
             ) : (
@@ -1191,6 +1203,124 @@ export function ManageEventParticipantsPage() {
           }}
         />
 
+        <Dialog open={exportModalOpen} onOpenChange={setExportModalOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Export Event Participants</DialogTitle>
+              <DialogDescription>
+                {ev?.event_name} — {filteredRoster.length} matching participant(s) in attendance order.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={filteredRoster.length === 0}
+                onClick={() => {
+                  if (!ev) return;
+                  const rows = filteredRoster.map((p, idx) => {
+                    const st = p.students as { full_name?: string; roll_no?: string } | null;
+                    return {
+                      sno: idx + 1,
+                      rollNo: st?.roll_no ?? '-',
+                      registerNo: st?.roll_no ?? '-',
+                      studentName: st?.full_name ?? '-',
+                      year: 'III Year',
+                      semester: 'Sem 5',
+                      classSection: 'IT',
+                      registrationMethod: p.registration_source === 'event_head_added' ? 'Event Head Assigned' : 'Self Registered',
+                      registrationStatus: p.registration_status ?? 'registered',
+                      registeredAt: p.registered_at ? new Date(p.registered_at).toLocaleString('en-IN') : '-',
+                      odStatus: (p.status ?? 'registered').replace(/_/g, ' ').toUpperCase(),
+                      approvalInfo: ev.status.replace(/_/g, ' ').toUpperCase(),
+                    };
+                  });
+                  void exportEventRosterPdf({
+                    event: ev,
+                    eventHeadName: user?.full_name || 'Event Head',
+                    appliedFilters: `Filter: ${participantFilter}${rosterSearch ? `, Search: ${rosterSearch}` : ''}`,
+                    rows,
+                  });
+                  setExportModalOpen(false);
+                }}
+              >
+                <FileText className="h-4 w-4" />
+                PDF
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={filteredRoster.length === 0}
+                onClick={() => {
+                  if (!ev) return;
+                  const rows = filteredRoster.map((p, idx) => {
+                    const st = p.students as { full_name?: string; roll_no?: string } | null;
+                    return {
+                      sno: idx + 1,
+                      rollNo: st?.roll_no ?? '-',
+                      registerNo: st?.roll_no ?? '-',
+                      studentName: st?.full_name ?? '-',
+                      year: 'III Year',
+                      semester: 'Sem 5',
+                      classSection: 'IT',
+                      registrationMethod: p.registration_source === 'event_head_added' ? 'Event Head Assigned' : 'Self Registered',
+                      registrationStatus: p.registration_status ?? 'registered',
+                      registeredAt: p.registered_at ? new Date(p.registered_at).toLocaleString('en-IN') : '-',
+                      odStatus: (p.status ?? 'registered').replace(/_/g, ' ').toUpperCase(),
+                      approvalInfo: ev.status.replace(/_/g, ' ').toUpperCase(),
+                    };
+                  });
+                  void exportEventRosterExcel({
+                    event: ev,
+                    eventHeadName: user?.full_name || 'Event Head',
+                    appliedFilters: `Filter: ${participantFilter}${rosterSearch ? `, Search: ${rosterSearch}` : ''}`,
+                    rows,
+                    approvalHistoryRows: rows.map((r) => ({
+                      rollNo: r.rollNo,
+                      studentName: r.studentName,
+                      attempt: 'Latest',
+                      action: r.odStatus,
+                      actor: user?.full_name || 'Event Head',
+                      role: 'Event Head',
+                      timestamp: r.registeredAt,
+                      remarks: r.approvalInfo,
+                    })),
+                  });
+                  setExportModalOpen(false);
+                }}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Excel
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={filteredRoster.length === 0}
+                onClick={() => {
+                  if (!ev) return;
+                  exportRecordsToCsv(
+                    `event_participants_${ev.event_name.replace(/\s+/g, '_')}.csv`,
+                    filteredRoster.map((p) => {
+                      const st = p.students as { roll_no?: string; full_name?: string } | null;
+                      return {
+                        roll_no: st?.roll_no ?? '',
+                        student_name: st?.full_name ?? '',
+                        registration_source: p.registration_source ?? 'self',
+                        registration_status: p.registration_status ?? 'registered',
+                        od_status: p.status ?? '',
+                      };
+                    }),
+                  );
+                  setExportModalOpen(false);
+                }}
+              >
+                <Download className="h-4 w-4" />
+                CSV
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
         <Dialog open={Boolean(conflictDialog)} onOpenChange={(o) => !o && setConflictDialog(null)}>
           <DialogContent>
             <DialogHeader>
@@ -1247,14 +1377,52 @@ export function EventTrackingPage() {
   const filtered = useMemo(() => applyOdFilters(eventOds, filters), [eventOds, filters]);
 
   const groupedEvents = useMemo(() => {
-    const map = new Map<string, { eventId: string; eventName: string; items: OdApplication[] }>();
+    const map = new Map<
+      string,
+      {
+        eventId: string;
+        eventName: string;
+        allAttempts: OdApplication[];
+        latestByStudent: OdApplication[];
+        withdrawnAttempts: number;
+      }
+    >();
     for (const od of filtered) {
       const key = od.event_id || od.event_or_activity_name;
-      const g = map.get(key) ?? { eventId: key, eventName: od.event_or_activity_name, items: [] };
-      g.items.push(od);
+      const g = map.get(key) ?? {
+        eventId: key,
+        eventName: od.event_or_activity_name,
+        allAttempts: [],
+        latestByStudent: [],
+        withdrawnAttempts: 0,
+      };
+      g.allAttempts.push(od);
       map.set(key, g);
     }
-    return Array.from(map.values());
+    return Array.from(map.values()).map((g) => {
+      const byStu = new Map<string, OdApplication>();
+      let withdrawnCount = 0;
+      const sorted = [...g.allAttempts].sort((a, b) =>
+        (b.created_at ?? '').localeCompare(a.created_at ?? ''),
+      );
+      for (const od of sorted) {
+        if (od.status === 'cancelled') withdrawnCount++;
+        const existing = byStu.get(od.student_id);
+        if (!existing || (existing.status === 'cancelled' && od.status !== 'cancelled')) {
+          byStu.set(od.student_id, od);
+        }
+      }
+      return {
+        ...g,
+        latestByStudent: Array.from(byStu.values()).sort((a, b) =>
+          compareStudentAttendanceOrder(
+            { roll_no: a.roll_no, full_name: a.student_name },
+            { roll_no: b.roll_no, full_name: b.student_name },
+          ),
+        ),
+        withdrawnAttempts: withdrawnCount,
+      };
+    });
   }, [filtered]);
 
   return (
@@ -1278,12 +1446,13 @@ export function EventTrackingPage() {
         ) : (
           <div className="space-y-4">
             {groupedEvents.map((g) => {
-              const pendingAhod = g.items.filter((i) => i.status === 'pending_ahod').length;
-              const pendingHod = g.items.filter((i) => i.status === 'pending_hod').length;
-              const approved = g.items.filter((i) => i.status === 'hod_approved').length;
-              const rejected = g.items.filter((i) => i.status === 'rejected').length;
-              const revoked = g.items.filter((i) => i.status === 'revoked' || i.status === 'cancelled').length;
-              const pct = g.items.length > 0 ? Math.round((approved / g.items.length) * 100) : 0;
+              const items = g.latestByStudent;
+              const pendingAhod = items.filter((i) => i.status === 'pending_ahod').length;
+              const pendingHod = items.filter((i) => i.status === 'pending_hod').length;
+              const approved = items.filter((i) => i.status === 'hod_approved').length;
+              const rejected = items.filter((i) => i.status === 'rejected').length;
+              const revoked = items.filter((i) => i.status === 'revoked' || i.status === 'cancelled').length;
+              const pct = items.length > 0 ? Math.round((approved / items.length) * 100) : 0;
               const expanded = expandedEventId === g.eventId;
 
               return (
@@ -1292,7 +1461,8 @@ export function EventTrackingPage() {
                     <div>
                       <h3 className="text-base font-extrabold text-primary">{g.eventName}</h3>
                       <p className="text-xs text-text-muted">
-                        {g.items.length} Submitted • {pct}% Finally Approved
+                        {items.length} Unique Participant(s) • {pct}% Finally Approved
+                        {g.withdrawnAttempts > 0 ? ` • ${g.withdrawnAttempts} Historical Withdrawn Attempt(s)` : ''}
                       </p>
                     </div>
                     <Button
@@ -1302,8 +1472,24 @@ export function EventTrackingPage() {
                       onClick={() => setExpandedEventId(expanded ? null : g.eventId)}
                     >
                       {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                      {expanded ? 'Hide Participants' : `View Participants (${g.items.length})`}
+                      {expanded ? 'Hide Participants' : `View Participants (${items.length})`}
                     </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-container-low p-3 text-[11px] font-bold">
+                    <Badge variant="approved">1. Event Head Submitted ({items.length})</Badge>
+                    <span>→</span>
+                    <Badge variant={pendingAhod === 0 && items.length > 0 ? 'approved' : pendingHod + approved > 0 ? 'gold' : 'pending'}>
+                      2. AHOD {pendingAhod === 0 && items.length > 0 ? 'Approved' : pendingHod + approved > 0 ? `Partial (${pendingHod + approved}/${items.length})` : `Pending (${pendingAhod})`}
+                    </Badge>
+                    <span>→</span>
+                    <Badge variant={approved === items.length && items.length > 0 ? 'approved' : approved > 0 ? 'gold' : 'pending'}>
+                      3. HOD {approved === items.length && items.length > 0 ? 'Signed' : approved > 0 ? `Partial (${approved}/${items.length})` : `Pending (${pendingHod})`}
+                    </Badge>
+                    <span>→</span>
+                    <Badge variant={approved > 0 ? 'approved' : 'muted'}>
+                      4. Digital Passes ({approved})
+                    </Badge>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
@@ -1331,7 +1517,7 @@ export function EventTrackingPage() {
 
                   {expanded && (
                     <ResponsiveCardGrid variant="detail" className="pt-2">
-                      {g.items.map((od) => (
+                      {items.map((od) => (
                         <ODApplicationCard
                           key={od.id}
                           od={od}

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Eye,
   LifeBuoy,
   Lock,
   MessageSquare,
@@ -28,7 +29,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { extractErrorMessage, formatDateTimeIST } from '@/lib/utils';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import {
+  createPrivateSupportSignedUrl,
   downloadPrivateSupportFile,
   type SupportTicketRow,
 } from '@/features/support/HelpSupportPage';
@@ -59,6 +62,12 @@ export function AdminSupportPage() {
   const [replyText, setReplyText] = useState('');
   const [internalNote, setInternalNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [viewerState, setViewerState] = useState<{
+    open: boolean;
+    fileName: string;
+    mimeType?: string;
+    url: string | null;
+  }>({ open: false, fileName: '', url: null });
 
   const ticketsQuery = useQuery({
     queryKey: ['admin-support-tickets'],
@@ -355,61 +364,134 @@ export function AdminSupportPage() {
                   </div>
                 </div>
 
-                {/* Status & Priority Control */}
-                <div className="rounded-xl border border-border p-3 space-y-2.5 bg-white">
-                  <p className="text-xs font-bold">Update Status & Priority</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
-                      value={nextStatus}
-                      onChange={(e) => setNextStatus(e.target.value)}
-                      className="rounded-xl border border-border px-3 py-2 text-xs font-semibold"
-                    >
-                      <option value="open">Open</option>
-                      <option value="under_review">Under Review</option>
-                      <option value="in_progress">In Progress</option>
-                      <option value="awaiting_user_response">Awaiting User Response</option>
-                      <option value="resolved">Resolved (Requires Resolution Notes)</option>
-                      <option value="closed">Closed</option>
-                      <option value="rejected">Rejected (Requires Reason)</option>
-                    </select>
-                    <select
-                      value={nextPriority}
-                      onChange={(e) => setNextPriority(e.target.value)}
-                      className="rounded-xl border border-border px-3 py-2 text-xs font-semibold"
-                    >
-                      <option value="low">Low</option>
-                      <option value="normal">Normal</option>
-                      <option value="high">High</option>
-                      <option value="urgent">Urgent</option>
-                    </select>
+                {/* Status & Priority Selection Cards (Priority 7) */}
+                <div className="rounded-xl border border-border p-3.5 space-y-3 bg-white">
+                  <div>
+                    <p className="text-xs font-bold mb-2">Ticket Status</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {[
+                        { id: 'open', label: 'Open' },
+                        { id: 'under_review', label: 'Under Review' },
+                        { id: 'in_progress', label: 'In Progress' },
+                        { id: 'awaiting_user_response', label: 'Awaiting Response' },
+                        { id: 'resolved', label: 'Resolved' },
+                        { id: 'closed', label: 'Closed' },
+                        { id: 'rejected', label: 'Rejected' },
+                      ].map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setNextStatus(st.id)}
+                          className={`rounded-lg border px-2.5 py-2 text-[11px] font-bold text-left transition ${
+                            nextStatus === st.id
+                              ? 'border-primary bg-primary text-white shadow-sm'
+                              : selected.status === st.id
+                                ? 'border-primary/50 bg-primary-50 text-primary'
+                                : 'border-border bg-surface-subtle hover:border-primary/40'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
+
+                  <div>
+                    <p className="text-xs font-bold mb-2">Priority</p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[
+                        { id: 'low', label: 'Low' },
+                        { id: 'normal', label: 'Normal' },
+                        { id: 'high', label: 'High' },
+                        { id: 'urgent', label: 'Urgent' },
+                      ].map((pr) => (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          onClick={() => setNextPriority(pr.id)}
+                          className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                            nextPriority === pr.id
+                              ? pr.id === 'urgent'
+                                ? 'border-red-600 bg-red-600 text-white'
+                                : 'border-primary bg-primary text-white'
+                              : 'border-border bg-surface-subtle hover:border-primary/40'
+                          }`}
+                        >
+                          {pr.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <Input
                     value={statusNotes}
                     onChange={(e) => setStatusNotes(e.target.value)}
-                    placeholder="Status notes / resolution description / rejection reason..."
+                    placeholder={
+                      nextStatus === 'resolved'
+                        ? 'Required resolution remarks (min 5 chars)...'
+                        : nextStatus === 'rejected'
+                          ? 'Required rejection reason (min 5 chars)...'
+                          : 'Optional remarks / clarification request...'
+                    }
                   />
                   <Button type="button" size="sm" disabled={busy} onClick={handleUpdateTicket}>
                     Save Status Update
                   </Button>
                 </div>
 
-                {/* Attachments */}
+                {/* Supporting Documents */}
                 {(detailQuery.data?.attachments ?? []).length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {(detailQuery.data?.attachments ?? []).map((a: Record<string, unknown>) => (
-                      <Button
-                        key={String(a.id)}
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          downloadPrivateSupportFile(String(a.file_path), String(a.file_name))
-                        }
-                      >
-                        <Paperclip className="h-3.5 w-3.5" />
-                        {String(a.file_name)}
-                      </Button>
-                    ))}
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-bold">Supporting Documents</p>
+                    <div className="space-y-1.5">
+                      {(detailQuery.data?.attachments ?? []).map((a: Record<string, unknown>) => {
+                        const fName = String(a.file_name);
+                        const fPath = String(a.file_path);
+                        const fMime = String(a.mime_type || '');
+                        return (
+                          <div
+                            key={String(a.id)}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-surface-subtle px-3 py-2 text-xs"
+                          >
+                            <span className="font-semibold truncate">{fName}</span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-[11px]"
+                                onClick={async () => {
+                                  try {
+                                    const signedUrl = await createPrivateSupportSignedUrl(fPath);
+                                    setViewerState({
+                                      open: true,
+                                      fileName: fName,
+                                      mimeType: fMime,
+                                      url: signedUrl,
+                                    });
+                                  } catch (err) {
+                                    toast.error(extractErrorMessage(err));
+                                  }
+                                }}
+                              >
+                                <Eye className="h-3 w-3" />
+                                Preview
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-[11px]"
+                                onClick={() => void downloadPrivateSupportFile(fPath, fName)}
+                              >
+                                <Paperclip className="h-3 w-3" />
+                                Download
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -467,6 +549,13 @@ export function AdminSupportPage() {
           )}
         </DialogContent>
       </Dialog>
+      <ProofDocumentViewer
+        open={viewerState.open}
+        onOpenChange={(o) => setViewerState((prev) => ({ ...prev, open: o }))}
+        fileName={viewerState.fileName}
+        mimeType={viewerState.mimeType}
+        url={viewerState.url}
+      />
     </AppShell>
   );
 }

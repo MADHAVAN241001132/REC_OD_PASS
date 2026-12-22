@@ -18,6 +18,7 @@ import { AppShell } from '@/layouts/AppShell';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { StatCard, EmptyStateCard, CardSkeleton } from '@/components/shared/cards';
 import { ReasonInputModal, ConfirmationModal } from '@/components/shared/ThemedModals';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -102,15 +103,20 @@ export async function uploadSupportAttachments(userId: string, files: File[]) {
   return uploaded;
 }
 
-export async function downloadPrivateSupportFile(filePath: string, fileName: string) {
+export async function createPrivateSupportSignedUrl(filePath: string): Promise<string> {
   const { data, error } = await supabase.storage
     .from('support-attachments')
-    .createSignedUrl(filePath, 120);
+    .createSignedUrl(filePath, 180);
   if (error || !data?.signedUrl) {
-    throw error || new Error('Unable to generate secure download link.');
+    throw error || new Error('Unable to generate secure attachment URL.');
   }
+  return data.signedUrl;
+}
+
+export async function downloadPrivateSupportFile(filePath: string, fileName: string) {
+  const signedUrl = await createPrivateSupportSignedUrl(filePath);
   const a = document.createElement('a');
-  a.href = data.signedUrl;
+  a.href = signedUrl;
   a.download = fileName;
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
@@ -127,7 +133,13 @@ export function HelpSupportPage() {
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
   const [files, setFiles] = useState<File[]>([]);
-  const [previewFile, setPreviewFile] = useState<{ name: string; url: string; type: string } | null>(null);
+  const [viewerState, setViewerState] = useState<{
+    open: boolean;
+    fileName: string;
+    mimeType?: string;
+    url: string | null;
+    file?: File | null;
+  }>({ open: false, fileName: '', url: null, file: null });
   const [submitting, setSubmitting] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [replyFiles, setReplyFiles] = useState<File[]>([]);
@@ -208,7 +220,7 @@ export function HelpSupportPage() {
       setSubject('');
       setDescription('');
       setFiles([]);
-      setPreviewFile(null);
+      setViewerState({ open: false, fileName: '', url: null, file: null });
       setCreateOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['my-support-tickets', user.id] });
     } catch (err) {
@@ -471,10 +483,12 @@ export function HelpSupportPage() {
                             variant="outline"
                             className="h-7 px-2 text-[11px]"
                             onClick={() =>
-                              setPreviewFile({
-                                name: f.name,
-                                url: URL.createObjectURL(f),
-                                type: f.type,
+                              setViewerState({
+                                open: true,
+                                fileName: f.name,
+                                mimeType: f.type,
+                                url: null,
+                                file: f,
                               })
                             }
                           >
@@ -575,22 +589,56 @@ export function HelpSupportPage() {
 
                 {(detailQuery.data?.attachments ?? []).length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-xs font-bold">Attachments</p>
-                    <div className="flex flex-wrap gap-2">
-                      {(detailQuery.data?.attachments ?? []).map((a: Record<string, unknown>) => (
-                        <Button
-                          key={String(a.id)}
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            downloadPrivateSupportFile(String(a.file_path), String(a.file_name))
-                          }
-                        >
-                          <Paperclip className="h-3.5 w-3.5" />
-                          {String(a.file_name)}
-                        </Button>
-                      ))}
+                    <p className="text-xs font-bold">Supporting Documents</p>
+                    <div className="space-y-1.5">
+                      {(detailQuery.data?.attachments ?? []).map((a: Record<string, unknown>) => {
+                        const fName = String(a.file_name);
+                        const fPath = String(a.file_path);
+                        const fMime = String(a.mime_type || '');
+                        return (
+                          <div
+                            key={String(a.id)}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-surface-subtle px-3 py-2 text-xs"
+                          >
+                            <span className="font-semibold truncate">{fName}</span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-[11px]"
+                                onClick={async () => {
+                                  try {
+                                    const signedUrl = await createPrivateSupportSignedUrl(fPath);
+                                    setViewerState({
+                                      open: true,
+                                      fileName: fName,
+                                      mimeType: fMime,
+                                      url: signedUrl,
+                                      file: null,
+                                    });
+                                  } catch (err) {
+                                    toast.error(extractErrorMessage(err));
+                                  }
+                                }}
+                              >
+                                <Eye className="h-3 w-3" />
+                                Preview
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-[11px]"
+                                onClick={() => void downloadPrivateSupportFile(fPath, fName)}
+                              >
+                                <Paperclip className="h-3 w-3" />
+                                Download
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -672,34 +720,14 @@ export function HelpSupportPage() {
           await queryClient.invalidateQueries({ queryKey: ['my-support-tickets', user.id] });
         }}
       />
-      <Dialog
-        open={Boolean(previewFile)}
-        onOpenChange={(o) => {
-          if (!o && previewFile) {
-            URL.revokeObjectURL(previewFile.url);
-            setPreviewFile(null);
-          }
-        }}
-      >
-        <DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{previewFile?.name}</DialogTitle>
-          </DialogHeader>
-          {previewFile?.type.startsWith('image/') ? (
-            <img
-              src={previewFile.url}
-              alt={previewFile.name}
-              className="w-full max-h-[65vh] object-contain rounded-lg bg-surface-subtle"
-            />
-          ) : previewFile ? (
-            <iframe
-              src={previewFile.url}
-              title={previewFile.name}
-              className="w-full h-[65vh] rounded-lg border border-border"
-            />
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      <ProofDocumentViewer
+        open={viewerState.open}
+        onOpenChange={(o) => setViewerState((prev) => ({ ...prev, open: o }))}
+        fileName={viewerState.fileName}
+        mimeType={viewerState.mimeType}
+        url={viewerState.url}
+        file={viewerState.file}
+      />
     </AppShell>
   );
 }

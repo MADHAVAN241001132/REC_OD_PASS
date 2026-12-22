@@ -179,7 +179,7 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
             }
           />
         ) : (
-          <div className="space-y-4">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
             {groups.map((g) => {
               const selMap = selectedByEvent[g.eventId] ?? {};
               const selectedIds = g.items.filter((i) => selMap[i.id]).map((i) => i.id);
