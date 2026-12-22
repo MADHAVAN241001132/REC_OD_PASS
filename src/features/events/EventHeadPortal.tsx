@@ -59,6 +59,11 @@ import {
   fetchStudentsList,
 } from '@/services/passproofService';
 import {
+  getAuthorityCardInfo,
+  isApprovedByAuthority,
+  isRejectedByAuthority,
+} from '@/utils/authorityRecords';
+import {
   AdvancedFilters,
   applyOdFilters,
   EMPTY_FILTERS,
@@ -1558,6 +1563,7 @@ export function EventHeadRecordsPage({
 }: {
   mode: 'approved' | 'rejected' | 'revoked';
 }) {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
@@ -1569,11 +1575,15 @@ export function EventHeadRecordsPage({
   });
 
   const scoped = useMemo(() => {
-    const eventOds = (odsQuery.data ?? []).filter((o) => o.od_type === 'event');
-    if (mode === 'approved') return eventOds.filter((o) => o.status === 'hod_approved');
-    if (mode === 'rejected') return eventOds.filter((o) => o.status === 'rejected');
-    return eventOds.filter((o) => o.status === 'revoked');
-  }, [odsQuery.data, mode]);
+    const list = odsQuery.data ?? [];
+    if (mode === 'approved') {
+      return list.filter((o) => isApprovedByAuthority(o, user?.id, 'event_head'));
+    }
+    if (mode === 'rejected') {
+      return list.filter((o) => isRejectedByAuthority(o, user?.id, 'event_head'));
+    }
+    return list.filter((o) => o.od_type === 'event' && o.status === 'revoked');
+  }, [odsQuery.data, mode, user?.id]);
 
   const filtered = useMemo(() => applyOdFilters(scoped, filters), [scoped, filters]);
   const title =
@@ -1602,20 +1612,27 @@ export function EventHeadRecordsPage({
           <EmptyStateCard title={`No ${mode} event records`} description="No event OD records match your filters." />
         ) : (
           <ResponsiveCardGrid variant="detail">
-            {filtered.map((od) => (
-              <ODApplicationCard
-                key={od.id}
-                od={od}
-                actions={
-                  mode === 'approved' && od.status === 'hod_approved' ? (
-                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
-                      <XCircle className="mr-1 h-3.5 w-3.5" />
-                      Revoke Pass
-                    </Button>
-                  ) : undefined
-                }
-              />
-            ))}
+            {filtered.map((od) => {
+              const summary =
+                mode === 'approved' || mode === 'rejected'
+                  ? getAuthorityCardInfo(od, user?.id, 'event_head', mode)
+                  : null;
+              return (
+                <ODApplicationCard
+                  key={od.id}
+                  od={od}
+                  authoritySummary={summary}
+                  actions={
+                    summary?.canWithdraw ? (
+                      <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                        <XCircle className="mr-1 h-3.5 w-3.5" />
+                        Withdraw My Approval
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              );
+            })}
           </ResponsiveCardGrid>
         )}
 

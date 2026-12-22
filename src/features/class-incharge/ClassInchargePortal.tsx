@@ -36,6 +36,11 @@ import {
 } from '@/components/shared/cards';
 import { fetchOdApplications } from '@/services/passproofService';
 import {
+  getAuthorityCardInfo,
+  isApprovedByAuthority,
+  isRejectedByAuthority,
+} from '@/utils/authorityRecords';
+import {
   AdvancedFilters,
   applyOdFilters,
   EMPTY_FILTERS,
@@ -159,10 +164,10 @@ export function ClassInchargeDashboard() {
           />
           <FeatureCard
             title="Approved Records"
-            description="View approved class ODs and revoke passes if needed."
+            description="OD applications accepted and forwarded by you."
             icon={ShieldCheck}
             to="/class-incharge/approved"
-            count={classOds.filter((o) => o.status === 'hod_approved').length}
+            count={classOds.filter((o) => isApprovedByAuthority(o, user?.id, 'class_incharge')).length}
             countLabel="approved"
           />
           <FeatureCard
@@ -513,19 +518,17 @@ export function ClassInchargeRecordsPage({
   });
 
   const scoped = useMemo(() => {
-    const classOds = (odsQuery.data ?? []).filter((o) => o.class_id === cls?.id);
+    const classOds = (odsQuery.data ?? []).filter(
+      (o) => o.class_id === cls?.id && o.od_type !== 'event',
+    );
     if (mode === 'approved') {
-      return classOds.filter((o) =>
-        ['class_incharge_approved', 'mentor_approved', 'ahod_approved', 'hod_approved'].includes(
-          o.status,
-        ),
-      );
+      return classOds.filter((o) => isApprovedByAuthority(o, user?.id, 'class_incharge'));
     }
     if (mode === 'rejected') {
-      return classOds.filter((o) => o.status === 'rejected');
+      return classOds.filter((o) => isRejectedByAuthority(o, user?.id, 'class_incharge'));
     }
     return classOds.filter((o) => o.status === 'revoked');
-  }, [odsQuery.data, cls?.id, mode]);
+  }, [odsQuery.data, cls?.id, mode, user?.id]);
 
   const filtered = useMemo(() => applyOdFilters(scoped, filters), [scoped, filters]);
 
@@ -562,24 +565,31 @@ export function ClassInchargeRecordsPage({
           />
         ) : (
           <ResponsiveCardGrid variant="detail">
-            {filtered.map((od) => (
-              <ODApplicationCard
-                key={od.id}
-                od={od}
-                actions={
-                  mode === 'approved' && od.status === 'pending_mentor' ? (
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      onClick={() => setRevokeTarget(od)}
-                    >
-                      <XCircle className="mr-1 h-3.5 w-3.5" />
-                      Withdraw Approval
-                    </Button>
-                  ) : undefined
-                }
-              />
-            ))}
+            {filtered.map((od) => {
+              const summary =
+                mode === 'approved' || mode === 'rejected'
+                  ? getAuthorityCardInfo(od, user?.id, 'class_incharge', mode)
+                  : null;
+              return (
+                <ODApplicationCard
+                  key={od.id}
+                  od={od}
+                  authoritySummary={summary}
+                  actions={
+                    summary?.canWithdraw ? (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => setRevokeTarget(od)}
+                      >
+                        <XCircle className="mr-1 h-3.5 w-3.5" />
+                        Withdraw My Approval
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              );
+            })}
           </ResponsiveCardGrid>
         )}
 

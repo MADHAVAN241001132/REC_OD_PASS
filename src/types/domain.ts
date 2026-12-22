@@ -287,6 +287,7 @@ export interface OdApplication {
   mentor_approved_at?: string | null;
   mentor_remarks?: string | null;
   event_head_id?: string | null;
+  event_head_verified_by?: string | null;
   event_head_verified_at?: string | null;
   event_head_remarks?: string | null;
   ahod_id?: string | null;
@@ -301,6 +302,7 @@ export interface OdApplication {
   hod_signature_version?: number | null;
   hod_letter_path: string | null;
   rejection_reason: string | null;
+  rejected_by?: string | null;
   rejected_role: AppRole | null;
   rejected_at: string | null;
   created_at: string;

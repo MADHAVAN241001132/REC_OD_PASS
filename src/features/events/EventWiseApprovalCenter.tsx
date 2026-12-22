@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   MapPin,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Users,
@@ -26,6 +27,7 @@ import {
   formatDateReadable,
   formatDateTimeIST,
   formatTime12h,
+  getISTParts,
 } from '@/lib/utils';
 import type { OdApplication } from '@/types/domain';
 
@@ -47,6 +49,7 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
   const roleEntry = user?.roles.find((r) => r.role === role);
   const deptId = roleEntry?.department_id ?? null;
 
+  const [tab, setTab] = useState<'pending' | 'secondary'>('pending');
   const [search, setSearch] = useState('');
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
   const [selectedByEvent, setSelectedByEvent] = useState<Record<string, Record<string, boolean>>>({});
@@ -57,12 +60,20 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
   const [rejectModal, setRejectModal] = useState<{
     group: EventBatchGroup;
     ids: string[];
+    mode: 'reject' | 'withdraw' | 'revoke';
   } | null>(null);
 
-  const targetStatus = role === 'ahod' ? 'pending_ahod' : 'pending_hod';
+  const targetStatus =
+    tab === 'pending'
+      ? role === 'ahod'
+        ? 'pending_ahod'
+        : 'pending_hod'
+      : role === 'ahod'
+        ? 'pending_hod'
+        : 'hod_approved';
 
   const odsQuery = useQuery({
-    queryKey: [`${role}-event-ods`, deptId],
+    queryKey: [`${role}-event-ods`, deptId, targetStatus],
     enabled: isSupabaseConfigured,
     queryFn: () => fetchOdApplications({ statuses: [targetStatus] }),
   });
@@ -73,8 +84,9 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
     for (const od of odsQuery.data ?? []) {
       if (od.od_type !== 'event') continue;
       if (deptId && od.department_id !== deptId) continue;
-      if (role === 'hod' && !od.ahod_approved_at) continue;
-      const eid = od.event_id || od.event_or_activity_name;
+      if (role === 'hod' && tab === 'pending' && !od.ahod_approved_at) continue;
+      const eid = od.event_id;
+      if (!eid) continue;
       const existing = map.get(eid) ?? {
         eventId: eid,
         eventName: od.event_or_activity_name,
@@ -120,11 +132,14 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
     await queryClient.invalidateQueries({ queryKey: [`${role}-list`] });
     await queryClient.invalidateQueries({ queryKey: [`${role}-ods`] });
     await queryClient.invalidateQueries({ queryKey: [`${role}-all-ods`] });
+    await queryClient.invalidateQueries({ queryKey: [`${role}-records`] });
+    await queryClient.invalidateQueries({ queryKey: ['eh-events'] });
+    await queryClient.invalidateQueries({ queryKey: ['eh-records'] });
   };
 
   const runBulkRpc = async (
     eventId: string,
-    decision: 'approve' | 'reject',
+    decision: 'approve' | 'reject' | 'withdraw' | 'revoke',
     remarks: string,
     ids: string[],
   ) => {
@@ -132,19 +147,41 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
     const { data, error } = await supabase.rpc(rpcName, {
       p_event_id: eventId,
       p_decision: decision,
-      p_remarks: remarks || (decision === 'approve' ? 'Bulk approved' : 'Bulk rejected'),
+      p_remarks: remarks || (decision === 'approve' ? 'Bulk approved' : 'Bulk action'),
       p_od_record_ids: ids.length > 0 ? ids : null,
     });
     if (error) throw error;
-    const res = data as { succeeded?: number; failed?: number };
-    toast.success(
+    const res = data as {
+      succeeded?: number;
+      skipped?: number;
+      failed?: number;
+      failure_reasons?: Array<{ id: string; reason: string }>;
+    };
+    const ok = res?.succeeded ?? 0;
+    const skip = res?.skipped ?? 0;
+    const fail = res?.failed ?? 0;
+    const summaryParts = [
       decision === 'approve'
-        ? `${role === 'ahod' ? 'Forwarded' : 'Digitally Signed & Issued Passes for'} ${res?.succeeded ?? 0} participant(s).`
-        : `Rejected ${res?.succeeded ?? 0} participant request(s).`,
-    );
+        ? `${role === 'ahod' ? 'Forwarded' : 'Digitally Signed & Issued Passes for'} ${ok} participant(s)`
+        : decision === 'withdraw'
+          ? `Withdrew AHOD approval for ${ok} participant(s)`
+          : decision === 'revoke'
+            ? `Revoked ${ok} finalized OD pass(es)`
+            : `Rejected ${ok} participant request(s)`,
+      skip > 0 ? `${skip} skipped` : null,
+      fail > 0 ? `${fail} failed` : null,
+    ].filter(Boolean);
+
+    if (fail > 0 && res?.failure_reasons?.[0]?.reason) {
+      toast.warning(`${summaryParts.join(' • ')}. First error: ${res.failure_reasons[0].reason}`);
+    } else {
+      toast.success(summaryParts.join(' • '));
+    }
     setSelectedByEvent((prev) => ({ ...prev, [eventId]: {} }));
     await invalidateAll();
   };
+
+  const { dateStr: todayIST } = getISTParts();
 
   return (
     <AppShell
@@ -155,6 +192,31 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
       ]}
     >
       <div className="space-y-4">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={tab === 'pending' ? 'default' : 'outline'}
+            onClick={() => {
+              setTab('pending');
+              setSelectedByEvent({});
+            }}
+          >
+            {role === 'ahod' ? 'Pending AHOD Review' : 'Pending HOD Signature'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={tab === 'secondary' ? 'default' : 'outline'}
+            onClick={() => {
+              setTab('secondary');
+              setSelectedByEvent({});
+            }}
+          >
+            {role === 'ahod' ? 'Forwarded to HOD (Withdraw Eligible)' : 'Finalized Event Passes (Revoke)'}
+          </Button>
+        </div>
+
         <div className="rounded-2xl border border-border/70 bg-white p-3.5 flex flex-wrap items-center justify-between gap-3">
           <Input
             value={search}
@@ -218,43 +280,93 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => setApproveModal({ group: g, ids: allIds })}
-                      >
-                        <ShieldCheck className="h-4 w-4" />
-                        {role === 'ahod'
-                          ? `Accept & Forward All (${g.items.length})`
-                          : `Approve & Sign All (${g.items.length})`}
-                      </Button>
-                      {selectedIds.length > 0 && (
+                      {tab === 'pending' ? (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => setApproveModal({ group: g, ids: allIds })}
+                          >
+                            <ShieldCheck className="h-4 w-4" />
+                            {role === 'ahod'
+                              ? `Accept & Forward All (${g.items.length})`
+                              : `Approve & Sign All (${g.items.length})`}
+                          </Button>
+                          {selectedIds.length > 0 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setApproveModal({ group: g, ids: selectedIds })}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Approve Selected ({selectedIds.length})
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            onClick={() =>
+                              setRejectModal({
+                                group: g,
+                                ids: selectedIds.length > 0 ? selectedIds : allIds,
+                                mode: 'reject',
+                              })
+                            }
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            {selectedIds.length > 0
+                              ? `Reject Selected (${selectedIds.length})`
+                              : 'Reject All'}
+                          </Button>
+                        </>
+                      ) : role === 'ahod' ? (
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => setApproveModal({ group: g, ids: selectedIds })}
+                          className="border-amber-300 text-amber-800 hover:bg-amber-50"
+                          onClick={() =>
+                            setRejectModal({
+                              group: g,
+                              ids: selectedIds.length > 0 ? selectedIds : allIds,
+                              mode: 'withdraw',
+                            })
+                          }
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Approve Selected ({selectedIds.length})
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {selectedIds.length > 0
+                            ? `Withdraw Selected (${selectedIds.length})`
+                            : `Withdraw All (${g.items.length})`}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={g.startDate <= todayIST}
+                          title={
+                            g.startDate <= todayIST
+                              ? `HOD revocation locked once OD date (${g.startDate}) is reached`
+                              : 'Revoke finalized passes before OD start date (IST)'
+                          }
+                          onClick={() =>
+                            setRejectModal({
+                              group: g,
+                              ids: selectedIds.length > 0 ? selectedIds : allIds,
+                              mode: 'revoke',
+                            })
+                          }
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          {g.startDate <= todayIST
+                            ? 'Revocation Locked'
+                            : selectedIds.length > 0
+                              ? `Revoke Selected (${selectedIds.length})`
+                              : `Revoke All (${g.items.length})`}
                         </Button>
                       )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        onClick={() =>
-                          setRejectModal({
-                            group: g,
-                            ids: selectedIds.length > 0 ? selectedIds : allIds,
-                          })
-                        }
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                        {selectedIds.length > 0
-                          ? `Reject Selected (${selectedIds.length})`
-                          : 'Reject All'}
-                      </Button>
                       <Button
                         type="button"
                         size="sm"
@@ -363,13 +475,37 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
       <ReasonInputModal
         open={Boolean(rejectModal)}
         onOpenChange={(o) => !o && setRejectModal(null)}
-        title="Reject Event OD Participants"
-        description="Provide a mandatory reason for rejecting the selected event OD requests."
+        title={
+          rejectModal?.mode === 'withdraw'
+            ? 'Withdraw AHOD Event Approval'
+            : rejectModal?.mode === 'revoke'
+              ? 'Revoke Finalized Event OD Passes'
+              : 'Reject Event OD Participants'
+        }
+        description={
+          rejectModal?.mode === 'withdraw'
+            ? 'Returns selected participant ODs from HOD queue back to Pending AHOD Approval.'
+            : rejectModal?.mode === 'revoke'
+              ? 'Permanently revokes the selected finalized OD passes before the OD start date (IST).'
+              : 'Provide a mandatory reason for rejecting the selected event OD requests.'
+        }
         contextLabel={rejectModal?.group.eventName}
-        confirmLabel="Confirm Rejection"
+        minLength={5}
+        confirmLabel={
+          rejectModal?.mode === 'withdraw'
+            ? 'Confirm Withdrawal'
+            : rejectModal?.mode === 'revoke'
+              ? 'Confirm Revocation'
+              : 'Confirm Rejection'
+        }
         onSubmit={async (reason) => {
           if (!rejectModal) return;
-          await runBulkRpc(rejectModal.group.eventId, 'reject', reason, rejectModal.ids);
+          await runBulkRpc(
+            rejectModal.group.eventId,
+            rejectModal.mode,
+            reason,
+            rejectModal.ids,
+          );
         }}
       />
     </AppShell>

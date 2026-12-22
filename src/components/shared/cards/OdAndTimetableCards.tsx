@@ -28,6 +28,7 @@ import { processTransparentSignature } from '@/utils/signatureImage';
 import { ROLE_LABELS } from '@/lib/constants';
 import { formatDateReadable, formatDateTimeIST, formatTime12h, mapLegacyRole, cn } from '@/lib/utils';
 import type { AppRole, OdApplication, OdPass, TimetablePeriod } from '@/types/domain';
+import type { AuthorityCardInfo } from '@/utils/authorityRecords';
 
 function CompactApprovalProgress({ od }: { od: OdApplication }) {
   const stages =
@@ -137,10 +138,12 @@ export function ODApplicationCard({
   od,
   onViewDetails,
   actions,
+  authoritySummary,
 }: {
   od: OdApplication;
   onViewDetails?: () => void;
   actions?: React.ReactNode;
+  authoritySummary?: AuthorityCardInfo | null;
 }) {
   const [timelineOpen, setTimelineOpen] = useState(false);
   const dateText =
@@ -192,6 +195,37 @@ export function ODApplicationCard({
         <div className="rounded-lg bg-[#FFEBEE] border border-[#FFCDD2] p-2.5 text-xs text-[#D32F2F]">
           <span className="font-bold">Rejection Reason: </span>
           {od.rejection_reason}
+        </div>
+      )}
+
+      {authoritySummary && (
+        <div className="rounded-lg border border-primary/20 bg-rec-lavender/25 p-2.5 text-xs space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span
+              className={
+                authoritySummary.yourStatusTone === 'approved'
+                  ? 'font-bold text-emerald-700'
+                  : 'font-bold text-red-700'
+              }
+            >
+              Your Action: {authoritySummary.yourStatusLabel}
+            </span>
+            {authoritySummary.actedAt && (
+              <span className="text-[11px] font-mono text-text-muted">
+                {formatDateTimeIST(authoritySummary.actedAt)}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-text-primary">
+              Overall Status: <strong>{authoritySummary.overallStatusLabel}</strong>
+            </span>
+            {authoritySummary.nextAuthorityLabel && (
+              <span className="text-primary font-semibold">
+                Next Authority: {authoritySummary.nextAuthorityLabel}
+              </span>
+            )}
+          </div>
         </div>
       )}
 

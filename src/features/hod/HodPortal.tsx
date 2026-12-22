@@ -43,6 +43,11 @@ import {
   fetchOdApplications,
 } from '@/services/passproofService';
 import {
+  getAuthorityCardInfo,
+  isApprovedByAuthority,
+  isRejectedByAuthority,
+} from '@/utils/authorityRecords';
+import {
   AdvancedFilters,
   applyOdFilters,
   EMPTY_FILTERS,
@@ -619,11 +624,14 @@ export function HodApprovedAndRevokedPage({
   });
 
   const filteredRecords = useMemo(() => {
-    const scoped = (odQuery.data ?? []).filter(
-      (o) => !hodDeptId || o.department_id === hodDeptId,
-    );
+    const scoped = (odQuery.data ?? []).filter((o) => {
+      if (hodDeptId && o.department_id !== hodDeptId) return false;
+      if (mode === 'approved') return isApprovedByAuthority(o, user?.id, 'hod');
+      if (mode === 'rejected') return isRejectedByAuthority(o, user?.id, 'hod');
+      return o.status === 'revoked';
+    });
     return applyOdFilters(scoped, filters);
-  }, [odQuery.data, hodDeptId, filters]);
+  }, [odQuery.data, hodDeptId, filters, mode, user?.id]);
 
   const handleRevoke = async () => {
     if (!revokePassTarget) return;
@@ -696,7 +704,15 @@ export function HodApprovedAndRevokedPage({
       ) : (
         <ResponsiveCardGrid variant="detail">
           {filteredRecords.map((od) => (
-            <ODApplicationCard key={od.id} od={od} />
+            <ODApplicationCard
+              key={od.id}
+              od={od}
+              authoritySummary={
+                mode === 'rejected'
+                  ? getAuthorityCardInfo(od, user?.id, 'hod', 'rejected')
+                  : null
+              }
+            />
           ))}
         </ResponsiveCardGrid>
       )}

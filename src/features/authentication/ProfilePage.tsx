@@ -148,7 +148,7 @@ export function ProfilePage() {
     queryKey: ['profile-staff-meta', user?.id],
     enabled: Boolean(user?.id && !isStudent && isSupabaseConfigured),
     queryFn: async () => {
-      const [{ data: fac }, { count: menteeCount }, { data: ciClasses }, { count: eventCount }] = await Promise.all([
+      const [{ data: fac }, { count: menteeCount }, { data: ciRows }, { count: eventCount }] = await Promise.all([
         supabase
           .from('faculty')
           .select('staff_id, designation, departments(name, code)')
@@ -161,23 +161,55 @@ export function ProfilePage() {
           .eq('is_active', true),
         supabase
           .from('class_admin_assignments')
-          .select('classes(display_name, year_of_study, section)')
-          .eq('admin_user_id', user!.id)
+          .select('class_id, classes(id, display_name, year_of_study, section, departments(name, code), academic_years(label), semesters(label, semester_number))')
+          .eq('user_id', user!.id)
           .eq('is_active', true),
         supabase
           .from('events')
           .select('id', { count: 'exact', head: true })
           .eq('event_head_id', user!.id),
       ]);
+      const ciClassList = (ciRows ?? [])
+        .map((row) => row.classes as {
+          id?: string;
+          display_name?: string;
+          year_of_study?: number;
+          section?: string;
+          departments?: { name?: string; code?: string } | null;
+          academic_years?: { label?: string } | null;
+          semesters?: { label?: string; semester_number?: number } | null;
+        } | null)
+        .filter((c): c is NonNullable<typeof c> & { id: string } => Boolean(c?.id));
+
+      const classIds = ciClassList.map((c) => c.id);
+      const countByClass = new Map<string, number>();
+      if (classIds.length > 0) {
+        const { data: stRows } = await supabase
+          .from('students')
+          .select('class_id')
+          .in('class_id', classIds)
+          .eq('is_active', true);
+        for (const st of (stRows ?? []) as Array<{ class_id?: string | null }>) {
+          if (st.class_id) countByClass.set(st.class_id, (countByClass.get(st.class_id) ?? 0) + 1);
+        }
+      }
+
       const deptObj = fac?.departments as { name?: string; code?: string } | null;
       return {
         staffId: fac?.staff_id ?? null,
         designation: fac?.designation ?? null,
         departmentName: deptObj?.name ?? 'Information Technology',
         menteeCount: menteeCount ?? 0,
-        ciClasses: (ciClasses ?? [])
-          .map((c) => (c.classes as { display_name?: string } | null)?.display_name)
-          .filter(Boolean) as string[],
+        ciClasses: ciClassList.map((c) => ({
+          id: c.id,
+          displayName: c.display_name || `Year ${c.year_of_study ?? ''} - Sec ${c.section ?? ''}`.trim(),
+          department: c.departments?.name || 'Information Technology',
+          yearOfStudy: c.year_of_study,
+          semester: c.semesters?.semester_number ? `Sem ${c.semesters.semester_number}` : (c.semesters?.label || '—'),
+          section: c.section || '—',
+          academicYear: c.academic_years?.label || '—',
+          studentCount: countByClass.get(c.id) ?? 0,
+        })),
         eventCount: eventCount ?? 0,
       };
     },
@@ -701,8 +733,30 @@ export function ProfilePage() {
                       <li>• Teaching Assignments: <strong>{teachingQuery.data.length}</strong> mapped session(s)</li>
                     )}
                     {user.roles.some((r) => r.role === 'class_incharge') && (
-                      <li>
-                        • Class Incharge: <strong>{staffProfileQuery.data?.ciClasses.join(', ') || 'Assigned Class'}</strong>
+                      <li className="space-y-1">
+                        <div>
+                          • Class Incharge:{' '}
+                          {staffProfileQuery.data?.ciClasses.length ? (
+                            <strong>
+                              {staffProfileQuery.data.ciClasses.map((c) => c.displayName).join(', ')}
+                            </strong>
+                          ) : (
+                            <strong className="text-text-muted">No Class Assigned</strong>
+                          )}
+                        </div>
+                        {staffProfileQuery.data?.ciClasses.map((c) => (
+                          <div
+                            key={c.id}
+                            className="ml-3 rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-[11px] text-text-secondary flex flex-wrap gap-x-3 gap-y-0.5"
+                          >
+                            <span>Dept: <strong>{c.department}</strong></span>
+                            <span>Year: <strong>{c.yearOfStudy ?? '—'}</strong></span>
+                            <span>{c.semester}</span>
+                            <span>Sec: <strong>{c.section}</strong></span>
+                            <span>AY: <strong>{c.academicYear}</strong></span>
+                            <span>Students: <strong>{c.studentCount}</strong></span>
+                          </div>
+                        ))}
                       </li>
                     )}
                     {user.roles.some((r) => r.role === 'mentor') && (

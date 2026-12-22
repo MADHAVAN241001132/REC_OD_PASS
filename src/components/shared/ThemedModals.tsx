@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { cn, extractErrorMessage } from '@/lib/utils';
 
 interface BaseModalProps {
   open: boolean;
@@ -154,7 +154,7 @@ export function ReasonInputModal({
       setReason('');
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Operation failed. Please try again.');
+      setError(extractErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -254,7 +254,7 @@ export function BulkActionConfirmationModal({
       setReason('');
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Bulk action failed.');
+      setError(extractErrorMessage(err));
     } finally {
       setBusy(false);
     }

@@ -37,6 +37,11 @@ import {
   fetchStudentsList,
 } from '@/services/passproofService';
 import {
+  getAuthorityCardInfo,
+  isApprovedByAuthority,
+  isRejectedByAuthority,
+} from '@/utils/authorityRecords';
+import {
   AdvancedFilters,
   applyOdFilters,
   EMPTY_FILTERS,
@@ -64,8 +69,8 @@ export function AhodDashboard() {
     (o) => !ahodDeptId || o.department_id === ahodDeptId,
   );
   const pending = all.filter((o) => o.status === 'pending_ahod' || o.status === 'pending_department');
-  const approved = all.filter((o) => o.ahod_approved_at || o.status === 'pending_hod' || o.status === 'hod_approved');
-  const rejected = all.filter((o) => o.status === 'rejected' && (o.rejected_role === 'ahod' || !o.rejected_role));
+  const approved = all.filter((o) => isApprovedByAuthority(o, user?.id, 'ahod'));
+  const rejected = all.filter((o) => isRejectedByAuthority(o, user?.id, 'ahod'));
   const revoked = all.filter((o) => o.status === 'revoked');
 
   return (
@@ -159,11 +164,11 @@ export function AhodListPage({
       if (ahodDeptId && o.department_id !== ahodDeptId) return false;
       if (categoryFilter !== 'all' && o.application_category !== categoryFilter) return false;
       if (mode === 'pending') return o.od_type !== 'event' && (o.status === 'pending_ahod' || o.status === 'pending_department');
-      if (mode === 'approved') return Boolean(o.ahod_approved_at) || o.status === 'pending_hod' || o.status === 'hod_approved';
-      if (mode === 'rejected') return o.status === 'rejected';
+      if (mode === 'approved') return isApprovedByAuthority(o, user?.id, 'ahod');
+      if (mode === 'rejected') return isRejectedByAuthority(o, user?.id, 'ahod');
       return o.status === 'revoked';
     });
-  }, [odsQuery.data, ahodDeptId, categoryFilter, mode]);
+  }, [odsQuery.data, ahodDeptId, categoryFilter, mode, user?.id]);
 
   const reviewedMap = useMemo(
     () => Object.fromEntries(scopedList.map((o) => [o.id, prb.isProofViewed(o)])),
@@ -317,20 +322,27 @@ export function AhodListPage({
           </>
         ) : (
           <ResponsiveCardGrid variant="detail">
-            {filtered.map((od) => (
-              <ODApplicationCard
-                key={od.id}
-                od={od}
-                actions={
-                  mode === 'approved' && od.status === 'pending_hod' ? (
-                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
-                      <XCircle className="mr-1 h-3.5 w-3.5" />
-                      Withdraw Approval
-                    </Button>
-                  ) : undefined
-                }
-              />
-            ))}
+            {filtered.map((od) => {
+              const summary =
+                mode === 'approved' || mode === 'rejected'
+                  ? getAuthorityCardInfo(od, user?.id, 'ahod', mode)
+                  : null;
+              return (
+                <ODApplicationCard
+                  key={od.id}
+                  od={od}
+                  authoritySummary={summary}
+                  actions={
+                    summary?.canWithdraw ? (
+                      <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                        <XCircle className="mr-1 h-3.5 w-3.5" />
+                        Withdraw My Approval
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              );
+            })}
           </ResponsiveCardGrid>
         )}
 

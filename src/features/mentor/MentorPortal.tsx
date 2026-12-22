@@ -41,6 +41,11 @@ import {
   fetchOdApplications,
 } from '@/services/passproofService';
 import {
+  getAuthorityCardInfo,
+  isApprovedByAuthority,
+  isRejectedByAuthority,
+} from '@/utils/authorityRecords';
+import {
   AdvancedFilters,
   applyOdFilters,
   EMPTY_FILTERS,
@@ -134,10 +139,12 @@ export function MentorDashboard() {
     queryFn: () => fetchOdApplications(),
   });
 
-  const menteeOds = (odsQuery.data ?? []).filter((o) => menteeIds.has(o.student_id));
+  const menteeOds = (odsQuery.data ?? []).filter(
+    (o) => menteeIds.has(o.student_id) && o.od_type !== 'event',
+  );
   const pending = menteeOds.filter((o) => o.status === 'pending_mentor');
-  const approvedByMe = menteeOds.filter((o) => o.mentor_id === user?.id && o.mentor_approved_at);
-  const rejectedByMe = menteeOds.filter((o) => o.status === 'rejected' && o.rejected_role === 'mentor');
+  const approvedByMe = menteeOds.filter((o) => isApprovedByAuthority(o, user?.id, 'mentor'));
+  const rejectedByMe = menteeOds.filter((o) => isRejectedByAuthority(o, user?.id, 'mentor'));
 
   return (
     <AppShell title="Mentor Dashboard" hideAutoHeader>
@@ -710,15 +717,17 @@ export function MentorRecordsPage({
   });
 
   const scoped = useMemo(() => {
-    const menteeOds = (odsQuery.data ?? []).filter((o) => menteeIds.has(o.student_id));
+    const menteeOds = (odsQuery.data ?? []).filter(
+      (o) => menteeIds.has(o.student_id) && o.od_type !== 'event',
+    );
     if (mode === 'approved') {
-      return menteeOds.filter((o) =>
-        Boolean(o.mentor_approved_at) || ['pending_ahod', 'pending_hod', 'hod_approved'].includes(o.status),
-      );
+      return menteeOds.filter((o) => isApprovedByAuthority(o, user?.id, 'mentor'));
     }
-    if (mode === 'rejected') return menteeOds.filter((o) => o.status === 'rejected');
+    if (mode === 'rejected') {
+      return menteeOds.filter((o) => isRejectedByAuthority(o, user?.id, 'mentor'));
+    }
     return menteeOds.filter((o) => o.status === 'revoked');
-  }, [odsQuery.data, menteeIds, mode]);
+  }, [odsQuery.data, menteeIds, mode, user?.id]);
 
   const filtered = useMemo(() => applyOdFilters(scoped, filters), [scoped, filters]);
   const title =
@@ -748,20 +757,27 @@ export function MentorRecordsPage({
           <EmptyStateCard title={`No ${mode} records`} description="No mentee OD records match your filters." />
         ) : (
           <ResponsiveCardGrid variant="detail">
-            {filtered.map((od) => (
-              <ODApplicationCard
-                key={od.id}
-                od={od}
-                actions={
-                  mode === 'approved' && od.status === 'pending_ahod' && od.application_category === 'advance' ? (
-                    <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
-                      <XCircle className="mr-1 h-3.5 w-3.5" />
-                      Withdraw Approval
-                    </Button>
-                  ) : undefined
-                }
-              />
-            ))}
+            {filtered.map((od) => {
+              const summary =
+                mode === 'approved' || mode === 'rejected'
+                  ? getAuthorityCardInfo(od, user?.id, 'mentor', mode)
+                  : null;
+              return (
+                <ODApplicationCard
+                  key={od.id}
+                  od={od}
+                  authoritySummary={summary}
+                  actions={
+                    summary?.canWithdraw ? (
+                      <Button size="sm" variant="destructive" onClick={() => setRevokeTarget(od)}>
+                        <XCircle className="mr-1 h-3.5 w-3.5" />
+                        Withdraw My Approval
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              );
+            })}
           </ResponsiveCardGrid>
         )}
 
