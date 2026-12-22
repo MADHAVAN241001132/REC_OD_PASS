@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import { Calendar, CheckCircle2, Clock, Image as ImageIcon, Lock, MapPin, Sparkles, Users } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
-import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -23,38 +22,19 @@ import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage, formatDateReadable, formatTime12h } from '@/lib/utils';
 
 export function StudentEventsPage() {
-  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [eventSearch, setEventSearch] = useState('');
   const [eventStatusFilter, setEventStatusFilter] = useState('');
   const [eventSort, setEventSort] = useState<'upcoming' | 'newest' | 'name'>('upcoming');
   const [posterModal, setPosterModal] = useState<{ title: string; url: string } | null>(null);
 
-  const studentQuery = useQuery({
-    queryKey: ['student-me', user?.id],
-    enabled: Boolean(user?.id && isSupabaseConfigured),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('students')
-        .select('id, department_id, year_of_study')
-        .eq('user_id', user!.id)
-        .maybeSingle();
-      if (error) throw error;
-      return data;
-    },
-  });
-
   const eventsQuery = useQuery({
     queryKey: ['student-published-events'],
     enabled: isSupabaseConfigured,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('events')
-        .select('*, event_participants(id, student_id, registration_status, registration_source, status)')
-        .neq('status', 'draft')
-        .order('start_date', { ascending: true });
+      const { data, error } = await supabase.rpc('get_student_events_with_counts');
       if (error) throw error;
-      const list = data ?? [];
+      const list = (data ?? []) as Array<Record<string, unknown>>;
       const posterEntries = await Promise.all(
         list
           .filter((ev) => Boolean(ev.poster_path))
@@ -67,7 +47,7 @@ export function StudentEventsPage() {
           }),
       );
       const posterMap = new Map(posterEntries);
-      return list.map((ev) => ({
+      return list.map((ev): Record<string, unknown> & { poster_signed_url: string | null } => ({
         ...ev,
         poster_signed_url: posterMap.get(ev.id as string) ?? null,
       }));
@@ -112,7 +92,6 @@ export function StudentEventsPage() {
     }
   };
 
-  const myStudentId = studentQuery.data?.id;
   const filteredEvents = (eventsQuery.data ?? [])
     .filter((ev) => {
       if (eventStatusFilter && ev.status !== eventStatusFilter) return false;
@@ -192,37 +171,36 @@ export function StudentEventsPage() {
         ) : (
           <ResponsiveCardGrid variant="detail">
             {filteredEvents.map((ev) => {
-              const participants = (
-                ev.event_participants as Array<{
-                  student_id: string;
-                  registration_status: string;
-                  registration_source?: string | null;
-                  status: string;
-                }> | null
-              ) ?? [];
-              const activeRegs = participants.filter((p) => p.registration_status === 'registered');
-              const myReg = activeRegs.find((p) => p.student_id === myStudentId);
-              const addedByEventHead = myReg?.registration_source === 'event_head_added';
-              const isOpen = ev.status === 'published' || ev.status === 'registration_open';
-              const capReached =
-                typeof ev.max_capacity === 'number' && activeRegs.length >= ev.max_capacity;
+              const e = ev as Record<string, unknown>;
+              const activeCount = Number(e.active_registered_count ?? 0);
+              const otherCount = Number(e.other_registered_count ?? 0);
+              const maxCap = typeof e.max_capacity === 'number' ? e.max_capacity : null;
+              const remainingSlots =
+                maxCap !== null ? Math.max(0, Number(e.remaining_slots ?? maxCap - activeCount)) : null;
+              const myRegStatus = (e.my_registration_status as string | null) ?? null;
+              const myRegSource = (e.my_registration_source as string | null) ?? null;
+              const isRegistered = myRegStatus === 'registered';
+              const addedByEventHead = isRegistered && myRegSource === 'event_head_added';
+              const isOpen = e.status === 'published' || e.status === 'registration_open';
+              const capReached = maxCap !== null && activeCount >= maxCap;
+              const progressPct = maxCap && maxCap > 0 ? Math.min(100, Math.round((activeCount / maxCap) * 100)) : 0;
 
               return (
                 <div
-                  key={ev.id}
+                  key={String(e.id)}
                   className="rounded-xl border border-border-subtle bg-surface-white overflow-hidden shadow-rec-card flex flex-col justify-between"
                 >
                   {/* Event Poster Thumbnail */}
-                  {ev.poster_signed_url ? (
+                  {e.poster_signed_url ? (
                     <button
                       type="button"
-                      onClick={() => setPosterModal({ title: ev.event_name, url: ev.poster_signed_url! })}
+                      onClick={() => setPosterModal({ title: String(e.event_name), url: String(e.poster_signed_url) })}
                       className="group relative w-full bg-[#FBF7FE] border-b border-border-subtle overflow-hidden focus:outline-none"
-                      aria-label={`View full poster for ${ev.event_name}`}
+                      aria-label={`View full poster for ${String(e.event_name)}`}
                     >
                       <img
-                        src={ev.poster_signed_url}
-                        alt={`${ev.event_name} poster`}
+                        src={String(e.poster_signed_url)}
+                        alt={`${String(e.event_name)} poster`}
                         className="w-full h-44 object-contain mx-auto transition-transform duration-200 group-hover:scale-[1.02]"
                       />
                       <span className="absolute bottom-2 right-2 rounded-full bg-[#4C0070]/85 px-2.5 py-0.5 text-[10px] font-bold text-white">
@@ -239,55 +217,85 @@ export function StudentEventsPage() {
                       <div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge variant="lavender">
-                            {ev.category || ev.event_type || 'Event'}
+                            {String(e.category || e.event_type || 'Event')}
                           </Badge>
-                          {ev.club_name && <Badge variant="gold">{ev.club_name}</Badge>}
+                          {Boolean(e.club_name) && <Badge variant="gold">{String(e.club_name)}</Badge>}
                         </div>
                         <h3 className="mt-1.5 text-base font-extrabold text-primary">
-                          {ev.event_name}
+                          {String(e.event_name)}
                         </h3>
-                        {ev.organizer && (
-                          <p className="text-xs text-text-muted">Organizer: {ev.organizer}</p>
+                        {Boolean(e.organizer) && (
+                          <p className="text-xs text-text-muted">Organizer: {String(e.organizer)}</p>
                         )}
                       </div>
                       <Badge variant={isOpen ? 'approved' : 'muted'}>
-                        {String(ev.status).replace(/_/g, ' ').toUpperCase()}
+                        {String(e.status).replace(/_/g, ' ').toUpperCase()}
                       </Badge>
                     </div>
 
-                    {ev.description && (
+                    {Boolean(e.description) && (
                       <p className="text-xs text-on-surface-variant line-clamp-2">
-                        {ev.description}
+                        {String(e.description)}
                       </p>
                     )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-surface-container-low p-2.5 text-xs">
                       <span className="inline-flex items-center gap-1.5">
                         <Calendar className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                        {formatDateReadable(ev.start_date)}
-                        {ev.end_date !== ev.start_date ? ` – ${formatDateReadable(ev.end_date)}` : ''}
+                        {formatDateReadable(String(e.start_date))}
+                        {e.end_date !== e.start_date ? ` – ${formatDateReadable(String(e.end_date))}` : ''}
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <Clock className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                        {formatTime12h(ev.start_time)} – {formatTime12h(ev.end_time)}
+                        {formatTime12h(String(e.start_time))} – {formatTime12h(String(e.end_time))}
                       </span>
-                      {ev.venue && (
+                      {Boolean(e.venue) && (
                         <span className="inline-flex items-center gap-1.5">
                           <MapPin className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                          {ev.venue}
+                          {String(e.venue)}
                         </span>
                       )}
                       <span className="inline-flex items-center gap-1.5">
                         <Users className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                        {activeRegs.length}
-                        {ev.max_capacity ? ` / ${ev.max_capacity} slots` : ' registered (Unlimited)'}
+                        {maxCap !== null
+                          ? `Registration Progress: ${activeCount} / ${maxCap}`
+                          : `Registered Students: ${activeCount} (Unlimited Capacity)`}
                       </span>
                     </div>
 
-                    {ev.registration_deadline_date && (
+                    <div className="rounded-lg border border-primary/15 bg-[#FBF7FE] p-2.5 space-y-1.5 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-text-secondary">
+                          Total Capacity: <strong>{maxCap !== null ? maxCap : 'Unlimited'}</strong> •{' '}
+                          Registered Students: <strong>{activeCount}</strong>
+                        </span>
+                        <span className="font-bold text-primary">
+                          {maxCap !== null
+                            ? capReached
+                              ? 'Registration Full'
+                              : `Available Slots: ${remainingSlots}`
+                            : 'Open Capacity'}
+                        </span>
+                      </div>
+                      {maxCap !== null && (
+                        <div className="h-1.5 w-full rounded-full bg-primary/15 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#681B91] to-[#E9B949] transition-all duration-300"
+                            style={{ width: `${progressPct}%` }}
+                          />
+                        </div>
+                      )}
+                      {isRegistered && (
+                        <p className="text-[11px] text-primary font-semibold">
+                          Other Registered Students: {otherCount}
+                        </p>
+                      )}
+                    </div>
+
+                    {Boolean(e.registration_deadline_date) && (
                       <p className="text-[11px] font-semibold text-[#B78103]">
-                        Registration Deadline: {formatDateReadable(ev.registration_deadline_date)}{' '}
-                        {ev.registration_deadline_time ? formatTime12h(ev.registration_deadline_time) : ''}
+                        Registration Deadline: {formatDateReadable(String(e.registration_deadline_date))}{' '}
+                        {e.registration_deadline_time ? formatTime12h(String(e.registration_deadline_time)) : ''}
                       </p>
                     )}
                     {addedByEventHead && (
@@ -301,21 +309,21 @@ export function StudentEventsPage() {
                   </div>
 
                   <div className="pt-2 border-t border-surface-container flex flex-wrap items-center justify-between gap-2">
-                    {ev.poster_path && !ev.poster_signed_url && (
+                    {Boolean(e.poster_path) && !e.poster_signed_url && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => void handleOpenPoster(ev.event_name, ev.poster_path)}
+                        onClick={() => void handleOpenPoster(String(e.event_name), String(e.poster_path))}
                       >
                         <ImageIcon className="mr-1 h-3.5 w-3.5" />
                         View Poster
                       </Button>
                     )}
-                    {myReg ? (
+                    {isRegistered ? (
                       <>
                         <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1E7E34]">
                           <CheckCircle2 className="h-4 w-4" />
-                          Registered ({myReg.status})
+                          You are registered
                         </span>
                         {addedByEventHead ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF8E1] px-2.5 py-1 text-[11px] font-semibold text-[#795900]">
@@ -327,7 +335,7 @@ export function StudentEventsPage() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => void handleWithdraw(ev.id)}
+                              onClick={() => void handleWithdraw(String(e.id))}
                             >
                               Withdraw
                             </Button>
@@ -339,11 +347,11 @@ export function StudentEventsPage() {
                         size="sm"
                         className="flex-1"
                         disabled={!isOpen || capReached}
-                        onClick={() => void handleRegister(ev.id)}
+                        onClick={() => void handleRegister(String(e.id))}
                       >
                         <Sparkles className="h-4 w-4" />
                         {capReached
-                          ? 'Capacity Reached'
+                          ? 'Registration Full'
                           : isOpen
                             ? 'Register for Event'
                             : 'Registration Closed'}

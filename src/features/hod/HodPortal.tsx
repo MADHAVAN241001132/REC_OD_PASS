@@ -293,20 +293,6 @@ export function HodPendingApprovalsPage() {
     [scopedPending, filters, reviewedMap],
   );
 
-  const pendingEventsQuery = useQuery({
-    queryKey: ['hod-pending-events'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('events')
-        .select('*, profiles!events_event_head_id_fkey(full_name), event_participants(id, registration_status, students(full_name, roll_no, departments(name)))')
-        .eq('status', 'pending_hod')
-        .order('submitted_at', { ascending: false });
-      if (error) return [];
-      return data ?? [];
-    },
-  });
-
   const activeSigQuery = useQuery({
     queryKey: ['hod-active-signature', user?.id],
     enabled: Boolean(user?.id && isSupabaseConfigured),
@@ -315,34 +301,6 @@ export function HodPendingApprovalsPage() {
 
   const handleViewProof = (od: OdApplication) => {
     void prb.openProofViewer(od);
-  };
-
-  const handleApproveConsolidatedEvent = async (eventId: string, decision: 'approve' | 'reject') => {
-    if (decision === 'approve' && !activeSigQuery.data) {
-      toast.error('Please configure your HOD Digital Signature first.');
-      return;
-    }
-    setBusyId(eventId);
-    try {
-      const { data, error } = await supabase.rpc('hod_approve_event_consolidated_od', {
-        p_event_id: eventId,
-        p_decision: decision,
-        p_remarks: decision === 'approve' ? 'Consolidated Event OD signed by HOD' : 'Rejected by HOD',
-      });
-      if (error) throw error;
-      const res = data as { passes_issued?: number };
-      toast.success(
-        decision === 'approve'
-          ? `Event OD signed & approved! ${res?.passes_issued ?? 0} individual pass(es) issued.`
-          : 'Consolidated Event OD rejected.',
-      );
-      await queryClient.invalidateQueries({ queryKey: ['hod-pending-events'] });
-      await queryClient.invalidateQueries({ queryKey: ['hod-all-ods'] });
-    } catch (err) {
-      toast.error(extractErrorMessage(err, 'Unable to process consolidated Event OD.'));
-    } finally {
-      setBusyId(null);
-    }
   };
 
   const handleFinalApprove = async (od: OdApplication) => {
@@ -421,57 +379,6 @@ export function HodPendingApprovalsPage() {
           </a>
         </div>
       )}
-      {(pendingEventsQuery.data ?? []).length > 0 && (
-        <section className="mb-6 space-y-3">
-          <h2 className="text-sm font-extrabold uppercase tracking-wider text-primary">
-            Consolidated Event OD Approvals ({pendingEventsQuery.data?.length ?? 0})
-          </h2>
-          <ResponsiveCardGrid variant="detail">
-            {(pendingEventsQuery.data ?? []).map((ev) => {
-              const registered = ((ev.event_participants as Array<{ registration_status?: string }> | null) ?? []).filter(
-                (p) => p.registration_status === 'registered',
-              );
-              return (
-                <div
-                  key={ev.id}
-                  className="rounded-xl border border-[#E7B4FF] bg-surface-white p-4 shadow-rec-card space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-extrabold text-primary">{ev.event_name}</h3>
-                      <p className="text-xs text-text-muted">
-                        Event Head: {(ev.profiles as { full_name?: string } | null)?.full_name || 'Event Head'} •{' '}
-                        {registered.length} Registered Participant(s)
-                      </p>
-                      <p className="text-xs text-text-muted mt-0.5">
-                        {ev.start_date} – {ev.end_date} • {ev.venue}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2 justify-end border-t border-surface-container pt-2">
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      disabled={busyId === ev.id}
-                      onClick={() => void handleApproveConsolidatedEvent(ev.id, 'reject')}
-                    >
-                      Reject Event OD
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={busyId === ev.id || !activeSigQuery.data}
-                      onClick={() => void handleApproveConsolidatedEvent(ev.id, 'approve')}
-                    >
-                      Sign &amp; Approve Event OD ({registered.length})
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </ResponsiveCardGrid>
-        </section>
-      )}
-
       <div className="mb-4">
         <AdvancedFilters
           value={filters}

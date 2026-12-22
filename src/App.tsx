@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import { AuthProvider } from '@/contexts/AuthContext';
+import { RealtimeSyncProvider } from '@/contexts/RealtimeSyncContext';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
 
 import { LoginPage } from '@/features/authentication/LoginPage';
@@ -115,7 +116,8 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
+        <RealtimeSyncProvider>
+          <BrowserRouter>
           <Routes>
             {/* Public routes */}
             <Route path="/" element={<Navigate to="/login" replace />} />
@@ -257,6 +259,7 @@ export function App() {
           </Routes>
         </BrowserRouter>
         <Toaster position="top-right" richColors closeButton />
+        </RealtimeSyncProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

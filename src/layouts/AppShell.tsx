@@ -12,10 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useRealtimeSync } from '@/contexts/RealtimeSyncContext';
 import { ROLE_NAVIGATION } from './navigationConfig';
 import { ROLE_HOME_ROUTES, ROLE_LABELS } from '@/lib/constants';
 import { cn } from '@/lib/utils';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { PwaBanners } from '@/features/pwa/PwaHooksAndBanners';
 import { RECLogo } from '@/components/shared/RECLogo';
@@ -47,25 +48,13 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const { user, switchRole, signOut } = useAuth();
+  const { connectionState } = useRealtimeSync();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [unsavedConfirmOpen, setUnsavedConfirmOpen] = useState(false);
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true,
-  );
-
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -150,6 +139,7 @@ export function AppShell({
 
   const handleLogout = async () => {
     setDrawerOpen(false);
+    queryClient.clear();
     await signOut();
     navigate('/login', { replace: true });
   };
@@ -304,17 +294,44 @@ export function AppShell({
               </div>
             </div>
 
-            {/* Right Side: Offline status + Role Switcher (desktop/tablet) + Notifications + Profile */}
+            {/* Right Side: Live Connection Indicator + Role Switcher (desktop/tablet) + Notifications + Profile */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {!isOnline && (
-                <span
-                  role="status"
-                  className="inline-flex items-center gap-1 rounded-full bg-[#FFF8E1] border border-[#FFE082] px-2.5 py-1 text-[11px] font-bold text-[#B78103]"
-                >
-                  <WifiOff className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Offline</span>
+              <span
+                role="status"
+                title={
+                  connectionState === 'live'
+                    ? 'Live real-time sync active across connected sessions'
+                    : connectionState === 'reconnecting'
+                      ? 'Reconnecting to real-time sync...'
+                      : 'Offline — live updates paused until connection returns'
+                }
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold select-none',
+                  connectionState === 'live'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : connectionState === 'reconnecting'
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : 'bg-red-50 border-red-200 text-red-700',
+                )}
+              >
+                {connectionState === 'offline' ? (
+                  <WifiOff className="h-3 w-3 shrink-0" />
+                ) : (
+                  <span
+                    className={cn(
+                      'h-2 w-2 rounded-full shrink-0',
+                      connectionState === 'live' ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse',
+                    )}
+                  />
+                )}
+                <span className="hidden sm:inline">
+                  {connectionState === 'live'
+                    ? 'Live'
+                    : connectionState === 'reconnecting'
+                      ? 'Reconnecting'
+                      : 'Offline'}
                 </span>
-              )}
+              </span>
 
               {hasMultipleRoles && (
                 <div className="hidden sm:block">
@@ -368,7 +385,7 @@ export function AppShell({
           </div>
         </header>
 
-        <PwaBanners isOnline={isOnline} />
+        <PwaBanners isOnline={connectionState !== 'offline'} />
 
         {/* Page Main Content */}
         <main className="flex-1 w-full min-w-0 max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 lg:pb-8 overflow-x-clip">

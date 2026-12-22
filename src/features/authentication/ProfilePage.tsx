@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { BellRing, BookOpen, Building2, GraduationCap, Info, KeyRound, LifeBuoy, Pencil, Phone, Save, ShieldCheck, User, Users, X } from 'lucide-react';
@@ -112,12 +112,14 @@ export function ProfilePage() {
           } | null,
           eventHeads: ((d.authorities as Record<string, unknown> | undefined)?.eventHeads as Array<{
             user_id: string;
+            staff_id?: string | null;
             name: string;
             designation?: string;
             department?: string;
             email?: string;
             avatar_url?: string | null;
             event_name?: string | null;
+            events?: Array<{ id: string; event_name: string }>;
           }>) ?? [],
         },
         subjectFaculty: d.subjectFaculty ?? [],
@@ -599,32 +601,8 @@ export function ProfilePage() {
                     <span className="font-semibold text-text-muted">No Event Head currently assigned</span>
                   </div>
                 ) : (
-                  studentAcademicQuery.data.authorities.eventHeads.map((eh, idx) => (
-                    <div key={`${eh.user_id}-${idx}`} className="rounded-xl border border-[#E7B4FF] bg-[#FBF7FE] p-3 space-y-1.5">
-                      <div className="flex items-center gap-2.5">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B78103] text-xs font-bold text-white">
-                          {getAvatarInitials(eh.name)}
-                        </span>
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#B78103] block">
-                            Event Head
-                          </span>
-                          <span className="font-bold text-text-primary block truncate">{eh.name}</span>
-                        </div>
-                      </div>
-                      {eh.event_name && (
-                        <p className="text-[11px] font-semibold text-primary">Event: {eh.event_name}</p>
-                      )}
-                      {eh.designation && (
-                        <p className="text-[11px] text-text-muted">{eh.designation}</p>
-                      )}
-                      {eh.department && (
-                        <p className="text-[11px] text-text-muted truncate">{eh.department}</p>
-                      )}
-                      {eh.email && (
-                        <p className="text-[11px] font-mono text-primary-container truncate">{eh.email}</p>
-                      )}
-                    </div>
+                  studentAcademicQuery.data.authorities.eventHeads.map((eh) => (
+                    <EventHeadAuthorityCard key={eh.user_id} eh={eh} />
                   ))
                 )}
               </div>
@@ -931,4 +909,91 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
+}
+
+function EventHeadAuthorityCard({
+  eh,
+}: {
+  eh: {
+    user_id: string;
+    name: string;
+    designation?: string;
+    department?: string;
+    email?: string;
+    avatar_url?: string | null;
+    event_name?: string | null;
+    events?: Array<{ id: string; event_name: string }>;
+  };
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const eventsList = useMemo(() => {
+    if (Array.isArray(eh.events) && eh.events.length > 0) {
+      const seen = new Set<string>();
+      return eh.events.filter((ev) => {
+        if (!ev?.id || seen.has(ev.id)) return false;
+        seen.add(ev.id);
+        return true;
+      });
+    }
+    if (eh.event_name) {
+      return eh.event_name
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((name, i) => ({ id: `${eh.user_id}-${i}`, event_name: name }));
+    }
+    return [];
+  }, [eh.events, eh.event_name, eh.user_id]);
+
+  const visibleEvents = expanded ? eventsList : eventsList.slice(0, 3);
+
+  return (
+    <div className="rounded-xl border border-[#E7B4FF] bg-[#FBF7FE] p-3 space-y-1.5">
+      <div className="flex items-center gap-2.5">
+        {eh.avatar_url ? (
+          <img
+            src={eh.avatar_url}
+            alt={eh.name}
+            className="h-9 w-9 shrink-0 rounded-full object-cover border border-[#E9B949]"
+          />
+        ) : (
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B78103] text-xs font-bold text-white">
+            {getAvatarInitials(eh.name)}
+          </span>
+        )}
+        <div className="min-w-0">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#B78103] block">
+            Event Head
+          </span>
+          <span className="font-bold text-text-primary block truncate">{eh.name}</span>
+        </div>
+      </div>
+      {eh.designation && <p className="text-[11px] text-text-muted">{eh.designation}</p>}
+      {eh.department && <p className="text-[11px] text-text-muted truncate">{eh.department}</p>}
+      {eh.email && (
+        <p className="text-[11px] font-mono text-primary-container truncate">{eh.email}</p>
+      )}
+      <div className="pt-1 border-t border-[#E7B4FF]/60 space-y-1">
+        <p className="text-[11px] font-bold text-primary">
+          Associated Events: {eventsList.length}
+        </p>
+        <ul className="space-y-0.5 text-[11px] text-text-primary">
+          {visibleEvents.map((ev: { id: string; event_name: string }) => (
+            <li key={ev.id} className="leading-snug">
+              • {ev.event_name}
+            </li>
+          ))}
+        </ul>
+        {eventsList.length > 3 && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="text-[11px] font-bold text-primary-container hover:underline"
+          >
+            {expanded ? 'Show fewer events' : `View All Events (${eventsList.length})`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }

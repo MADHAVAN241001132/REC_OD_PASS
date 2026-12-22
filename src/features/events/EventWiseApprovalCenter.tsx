@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   MapPin,
   RotateCcw,
   ShieldCheck,
@@ -17,7 +19,15 @@ import { AppShell } from '@/layouts/AppShell';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { CardSkeleton, EmptyStateCard } from '@/components/shared/cards';
+import { ReviewerTimeline } from '@/components/shared/ReviewerTimeline';
 import { BulkActionConfirmationModal, ReasonInputModal } from '@/components/shared/ThemedModals';
 import { useAuth } from '@/contexts/AuthContext';
 import { fetchOdApplications } from '@/services/passproofService';
@@ -34,6 +44,10 @@ import type { OdApplication } from '@/types/domain';
 interface EventBatchGroup {
   eventId: string;
   eventName: string;
+  eventCategory: string;
+  eventHeadName: string;
+  posterUrl: string | null;
+  totalRegistered: number;
   startDate: string;
   endDate: string;
   startTime: string;
@@ -41,6 +55,19 @@ interface EventBatchGroup {
   venue: string;
   organizer: string;
   items: OdApplication[];
+}
+
+interface BulkBatchResult {
+  eventId: string;
+  eventName: string;
+  decision: 'approve' | 'reject' | 'withdraw' | 'revoke';
+  remarks: string;
+  totalSelected: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  passesIssued: Array<{ od_record_id: string; student_name: string; roll_no: string; pass_id: string }>;
+  failureReasons: Array<{ od_record_id?: string; id?: string; student_name?: string; roll_no?: string; reason: string }>;
 }
 
 export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
@@ -63,6 +90,10 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
     mode: 'reject' | 'withdraw' | 'revoke';
   } | null>(null);
 
+  const [historyTarget, setHistoryTarget] = useState<OdApplication | null>(null);
+  const [bulkResult, setBulkResult] = useState<BulkBatchResult | null>(null);
+  const [retryingFailed, setRetryingFailed] = useState(false);
+
   const targetStatus =
     tab === 'pending'
       ? role === 'ahod'
@@ -78,18 +109,59 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
     queryFn: () => fetchOdApplications({ statuses: [targetStatus] }),
   });
 
+  const eventMetaQuery = useQuery({
+    queryKey: [`${role}-event-meta`],
+    enabled: isSupabaseConfigured,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('events')
+        .select('id, category, event_type, poster_path, profiles!events_event_head_id_fkey(full_name), event_participants(student_id, registration_status)');
+      const rows = (data ?? []) as Array<Record<string, unknown>>;
+      const entries = await Promise.all(
+        rows.map(async (ev) => {
+          let posterUrl: string | null = null;
+          if (ev.poster_path) {
+            const { data: signed } = await supabase.storage
+              .from('event-posters')
+              .createSignedUrl(String(ev.poster_path), 1800)
+              .catch(() => ({ data: null }));
+            posterUrl = signed?.signedUrl ?? null;
+          }
+          const parts = (ev.event_participants as Array<{ student_id: string; registration_status: string }> | null) ?? [];
+          const uniqueActive = new Set(parts.filter((p) => p.registration_status === 'registered').map((p) => p.student_id));
+          return [
+            String(ev.id),
+            {
+              category: String(ev.category || ev.event_type || 'Event'),
+              eventHeadName: (ev.profiles as { full_name?: string } | null)?.full_name || 'Event Head',
+              posterUrl,
+              totalRegistered: uniqueActive.size,
+            },
+          ] as const;
+        }),
+      );
+      return Object.fromEntries(entries);
+    },
+  });
+
   const groups = useMemo<EventBatchGroup[]>(() => {
     const q = search.trim().toLowerCase();
     const map = new Map<string, EventBatchGroup>();
+    const metaMap = eventMetaQuery.data ?? {};
     for (const od of odsQuery.data ?? []) {
       if (od.od_type !== 'event') continue;
       if (deptId && od.department_id !== deptId) continue;
       if (role === 'hod' && tab === 'pending' && !od.ahod_approved_at) continue;
       const eid = od.event_id;
       if (!eid) continue;
+      const meta = metaMap[eid];
       const existing = map.get(eid) ?? {
         eventId: eid,
         eventName: od.event_or_activity_name,
+        eventCategory: meta?.category || od.event_category || 'Event',
+        eventHeadName: meta?.eventHeadName || 'Event Head',
+        posterUrl: meta?.posterUrl || null,
+        totalRegistered: meta?.totalRegistered ?? 0,
         startDate: od.start_date,
         endDate: od.end_date,
         startTime: od.start_time,
@@ -139,6 +211,7 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
 
   const runBulkRpc = async (
     eventId: string,
+    eventName: string,
     decision: 'approve' | 'reject' | 'withdraw' | 'revoke',
     remarks: string,
     ids: string[],
@@ -152,30 +225,38 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
     });
     if (error) throw error;
     const res = data as {
+      total_selected?: number;
       succeeded?: number;
       skipped?: number;
       failed?: number;
-      failure_reasons?: Array<{ id: string; reason: string }>;
+      passes_issued?: Array<{ od_record_id: string; student_name: string; roll_no: string; pass_id: string }>;
+      failure_reasons?: Array<{ od_record_id?: string; id?: string; student_name?: string; roll_no?: string; reason: string }>;
     };
     const ok = res?.succeeded ?? 0;
     const skip = res?.skipped ?? 0;
     const fail = res?.failed ?? 0;
-    const summaryParts = [
-      decision === 'approve'
-        ? `${role === 'ahod' ? 'Forwarded' : 'Digitally Signed & Issued Passes for'} ${ok} participant(s)`
-        : decision === 'withdraw'
-          ? `Withdrew AHOD approval for ${ok} participant(s)`
-          : decision === 'revoke'
-            ? `Revoked ${ok} finalized OD pass(es)`
-            : `Rejected ${ok} participant request(s)`,
-      skip > 0 ? `${skip} skipped` : null,
-      fail > 0 ? `${fail} failed` : null,
-    ].filter(Boolean);
 
-    if (fail > 0 && res?.failure_reasons?.[0]?.reason) {
-      toast.warning(`${summaryParts.join(' • ')}. First error: ${res.failure_reasons[0].reason}`);
+    setBulkResult({
+      eventId,
+      eventName,
+      decision,
+      remarks,
+      totalSelected: res?.total_selected ?? ids.length,
+      succeeded: ok,
+      skipped: skip,
+      failed: fail,
+      passesIssued: res?.passes_issued ?? [],
+      failureReasons: res?.failure_reasons ?? [],
+    });
+
+    if (fail > 0) {
+      toast.warning(`Batch completed with ${ok} succeeded, ${fail} failed, ${skip} skipped.`);
     } else {
-      toast.success(summaryParts.join(' • '));
+      toast.success(
+        decision === 'approve'
+          ? `${role === 'ahod' ? 'Forwarded' : 'Digitally Signed & Issued Passes for'} ${ok} participant(s)`
+          : `${decision} completed for ${ok} participant(s)`,
+      );
     }
     setSelectedByEvent((prev) => ({ ...prev, [eventId]: {} }));
     await invalidateAll();
@@ -254,29 +335,43 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
                   className="rounded-2xl border border-[#E7B4FF] bg-white p-5 shadow-sm space-y-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Sparkles className="h-4 w-4 text-primary" />
-                        <h3 className="text-base font-extrabold text-primary">{g.eventName}</h3>
-                        <Badge variant="gold">{g.items.length} Participant(s)</Badge>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="h-3.5 w-3.5" />
-                          {formatDateReadable(g.startDate)}
-                          {g.endDate !== g.startDate ? ` – ${formatDateReadable(g.endDate)}` : ''} •{' '}
-                          {formatTime12h(g.startTime)} – {formatTime12h(g.endTime)}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin className="h-3.5 w-3.5" />
-                          {g.venue}
-                        </span>
-                      </div>
-                      {role === 'hod' && g.items[0]?.ahod_approved_at && (
-                        <p className="text-[11px] font-semibold text-emerald-700">
-                          AHOD Approved: {formatDateTimeIST(g.items[0].ahod_approved_at)}
-                        </p>
+                    <div className="flex items-start gap-3 min-w-0">
+                      {g.posterUrl && (
+                        <img
+                          src={g.posterUrl}
+                          alt={g.eventName}
+                          className="h-16 w-14 shrink-0 rounded-xl object-cover border border-border-subtle bg-[#FBF7FE]"
+                        />
                       )}
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Sparkles className="h-4 w-4 text-primary shrink-0" />
+                          <h3 className="text-base font-extrabold text-primary">{g.eventName}</h3>
+                          <Badge variant="lavender">{g.eventCategory}</Badge>
+                          <Badge variant="gold">{g.items.length} Eligible</Badge>
+                        </div>
+                        <p className="text-xs text-text-muted">
+                          Event Head: <strong className="text-text-primary">{g.eventHeadName}</strong>
+                          {g.totalRegistered > 0 ? ` • Registered: ${g.totalRegistered} • Submitted: ${g.items.length}` : ''}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="h-3.5 w-3.5" />
+                            {formatDateReadable(g.startDate)}
+                            {g.endDate !== g.startDate ? ` – ${formatDateReadable(g.endDate)}` : ''} •{' '}
+                            {formatTime12h(g.startTime)} – {formatTime12h(g.endTime)}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3.5 w-3.5" />
+                            {g.venue}
+                          </span>
+                        </div>
+                        {role === 'hod' && g.items[0]?.ahod_approved_at && (
+                          <p className="text-[11px] font-semibold text-emerald-700">
+                            AHOD Approved: {formatDateTimeIST(g.items[0].ahod_approved_at)}
+                          </p>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -365,6 +460,17 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
                             : selectedIds.length > 0
                               ? `Revoke Selected (${selectedIds.length})`
                               : `Revoke All (${g.items.length})`}
+                        </Button>
+                      )}
+                      {g.items[0] && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => g.items[0] && setHistoryTarget(g.items[0])}
+                        >
+                          <Clock className="h-3.5 w-3.5" />
+                          Approval History
                         </Button>
                       )}
                       <Button
@@ -465,6 +571,7 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
           if (!approveModal) return;
           await runBulkRpc(
             approveModal.group.eventId,
+            approveModal.group.eventName,
             'approve',
             role === 'ahod' ? 'Accepted & Forwarded by AHOD' : 'Approved & Digitally Signed by HOD',
             approveModal.ids,
@@ -502,12 +609,136 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
           if (!rejectModal) return;
           await runBulkRpc(
             rejectModal.group.eventId,
+            rejectModal.group.eventName,
             rejectModal.mode,
             reason,
             rejectModal.ids,
           );
         }}
       />
+
+      <Dialog open={Boolean(historyTarget)} onOpenChange={(o) => !o && setHistoryTarget(null)}>
+        <DialogContent className="w-[95vw] max-w-4xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Event OD Approval History</DialogTitle>
+            <DialogDescription>
+              {historyTarget?.event_or_activity_name} • Timeline &amp; Authority Audit
+            </DialogDescription>
+          </DialogHeader>
+          {historyTarget && <ReviewerTimeline od={historyTarget} />}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(bulkResult)} onOpenChange={(o) => !o && setBulkResult(null)}>
+        <DialogContent className="w-[95vw] max-w-xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-primary">
+              {bulkResult?.failed ? (
+                <AlertTriangle className="h-5 w-5 text-amber-600" />
+              ) : (
+                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+              )}
+              Bulk Operation Result — {bulkResult?.eventName}
+            </DialogTitle>
+            <DialogDescription>
+              Summary of {bulkResult?.decision.toUpperCase()} execution across selected participants.
+            </DialogDescription>
+          </DialogHeader>
+          {bulkResult && (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="rounded-lg bg-surface-container-low p-2.5">
+                  <span className="text-[10px] uppercase text-text-muted block">Total Selected</span>
+                  <strong className="text-base text-text-primary">{bulkResult.totalSelected}</strong>
+                </div>
+                <div className="rounded-lg bg-emerald-50 p-2.5">
+                  <span className="text-[10px] uppercase text-emerald-700 block">Succeeded</span>
+                  <strong className="text-base text-emerald-800">{bulkResult.succeeded}</strong>
+                </div>
+                <div className="rounded-lg bg-red-50 p-2.5">
+                  <span className="text-[10px] uppercase text-red-700 block">Failed</span>
+                  <strong className="text-base text-red-800">{bulkResult.failed}</strong>
+                </div>
+                <div className="rounded-lg bg-amber-50 p-2.5">
+                  <span className="text-[10px] uppercase text-amber-700 block">Skipped</span>
+                  <strong className="text-base text-amber-800">{bulkResult.skipped}</strong>
+                </div>
+              </div>
+
+              {bulkResult.passesIssued.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="font-bold text-primary">
+                    Generated Digital Passes ({bulkResult.passesIssued.length})
+                  </p>
+                  <div className="max-h-40 overflow-y-auto rounded-lg border border-border-subtle divide-y">
+                    {bulkResult.passesIssued.map((p) => (
+                      <div key={p.od_record_id} className="px-3 py-1.5 flex items-center justify-between gap-2">
+                        <span className="truncate font-medium">
+                          {p.roll_no} — {p.student_name}
+                        </span>
+                        <Badge variant="approved">{p.pass_id}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {bulkResult.failureReasons.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="font-bold text-red-700">
+                    Failed Participants ({bulkResult.failureReasons.length})
+                  </p>
+                  <div className="max-h-40 overflow-y-auto rounded-lg border border-red-200 bg-red-50/40 divide-y divide-red-200">
+                    {bulkResult.failureReasons.map((f, i) => (
+                      <div key={f.od_record_id || f.id || i} className="px-3 py-2 space-y-0.5">
+                        <p className="font-semibold text-red-900">
+                          {f.roll_no ? `${f.roll_no} — ` : ''}
+                          {f.student_name || f.od_record_id || 'Participant'}
+                        </p>
+                        <p className="text-red-700">{f.reason}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
+                {bulkResult.failed > 0 &&
+                  bulkResult.failureReasons.some((f) => f.od_record_id || f.id) && (
+                    <Button
+                      size="sm"
+                      disabled={retryingFailed}
+                      onClick={async () => {
+                        const retryIds = bulkResult.failureReasons
+                          .map((f) => f.od_record_id || f.id)
+                          .filter((id): id is string => Boolean(id));
+                        if (retryIds.length === 0) return;
+                        setRetryingFailed(true);
+                        try {
+                          await runBulkRpc(
+                            bulkResult.eventId,
+                            bulkResult.eventName,
+                            bulkResult.decision,
+                            bulkResult.remarks,
+                            retryIds,
+                          );
+                        } finally {
+                          setRetryingFailed(false);
+                        }
+                      }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      {retryingFailed ? 'Retrying...' : `Retry Failed Eligible (${bulkResult.failureReasons.length})`}
+                    </Button>
+                  )}
+                <Button size="sm" variant="outline" onClick={() => setBulkResult(null)}>
+                  Close
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }
