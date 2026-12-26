@@ -60,7 +60,7 @@ const SUBJECT_ACCENTS = [
 
 const CALENDAR_START_MIN = 8 * 60; // 08:00
 const CALENDAR_END_MIN = 17 * 60; // 17:00
-const PX_PER_MIN = 1.45;
+const PX_PER_MIN = 2.35;
 const CALENDAR_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
 function addDaysISO(isoDate: string, delta: number): string {
@@ -461,7 +461,7 @@ export function WeeklyTimetableGrid({
                     {/* Session Cards */}
                     {positioned.map(({ p, sMin, eMin, lane }) => {
                       const topPx = Math.max(0, (sMin - CALENDAR_START_MIN) * PX_PER_MIN) + 2;
-                      const heightPx = Math.max(46, (eMin - sMin) * PX_PER_MIN - 4);
+                      const heightPx = Math.max(84, (eMin - sMin) * PX_PER_MIN - 4);
                       const widthPct = 100 / totalLanes;
                       const leftPct = lane * widthPct;
 
@@ -518,10 +518,16 @@ export function WeeklyTimetableGrid({
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-between gap-1 text-[9.5px] text-text-muted truncate">
+                          <div className="flex items-center justify-between gap-1 text-[10px] font-medium text-text-secondary pt-1 border-t border-border-subtle/50">
                             <span className="truncate">
                               {mode === 'student'
-                                ? p.faculty_name
+                                ? [
+                                    p.faculty_name || 'Faculty',
+                                    p.teaching_group,
+                                    p.student_group !== 'ALL' ? p.student_group : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' • ')
                                 : [p.teaching_group, p.student_group !== 'ALL' ? p.student_group : null]
                                     .filter(Boolean)
                                     .join(' • ') || p.class_name}
@@ -660,17 +666,6 @@ export function WeeklyTimetableGrid({
                   />
                 ))}
 
-                {/* Lunch Break Indicator (12:30 - 13:20) */}
-                <div
-                  className="absolute left-2 right-2 rounded-md bg-amber-50/70 border border-dashed border-amber-200 px-2 flex items-center text-[10px] font-semibold text-amber-800/80 pointer-events-none"
-                  style={{
-                    top: `${(12 * 60 + 30 - CALENDAR_START_MIN) * PX_PER_MIN}px`,
-                    height: `${50 * PX_PER_MIN}px`,
-                  }}
-                >
-                  Lunch Break / Mid-Day Slot
-                </div>
-
                 {selectedDayObj.dateISO === todayIST &&
                   nowMinutes >= CALENDAR_START_MIN &&
                   nowMinutes <= CALENDAR_END_MIN && (
@@ -686,7 +681,7 @@ export function WeeklyTimetableGrid({
                   const sMin = toMinutes(period.start_time);
                   const eMin = Math.max(sMin + 25, toMinutes(period.end_time));
                   const topPx = Math.max(0, (sMin - CALENDAR_START_MIN) * PX_PER_MIN) + 2;
-                  const heightPx = Math.max(50, (eMin - sMin) * PX_PER_MIN - 4);
+                  const heightPx = Math.max(86, (eMin - sMin) * PX_PER_MIN - 4);
                   const stuMatches =
                     mode === 'student' ? getStudentMatches(period, selectedDayObj.dateISO) : [];
                   const staffMatches =
@@ -750,10 +745,19 @@ export function WeeklyTimetableGrid({
                           )}
                         </div>
                       </div>
-                      <div className="text-[10.5px] text-text-muted truncate">
+                      <div className="text-[11px] font-medium text-text-secondary truncate pt-1 border-t border-border-subtle/50">
                         {mode === 'student'
-                          ? period.faculty_name
-                          : [period.teaching_group, period.student_group !== 'ALL' ? period.student_group : null]
+                          ? [
+                              period.faculty_name || 'Faculty',
+                              period.teaching_group,
+                              period.student_group !== 'ALL' ? period.student_group : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')
+                          : [
+                              period.teaching_group,
+                              period.student_group !== 'ALL' ? period.student_group : null,
+                            ]
                               .filter(Boolean)
                               .join(' • ') || period.class_name}
                       </div>
