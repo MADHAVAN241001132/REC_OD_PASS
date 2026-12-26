@@ -168,6 +168,11 @@ const EXACT_ROUTE_HEADERS: Record<string, Omit<RouteHeaderMeta, 'roleLabel'>> = 
     description: 'Dynamic schedule generated from your subject enrollments, teaching groups, and lab batches with OD overlays.',
     icon: Calendar,
   },
+  '/student/certificates': {
+    title: 'My Event Certificates',
+    description: 'Upload, preview, and submit post-event certificates for completed approved OD events.',
+    icon: Award,
+  },
   '/student/reports': {
     title: 'Official REC PassProof Reports & Exports',
     description: 'Export your personal OD history and approved passes as PDF, Excel, or CSV.',
@@ -204,6 +209,26 @@ const EXACT_ROUTE_HEADERS: Record<string, Omit<RouteHeaderMeta, 'roleLabel'>> = 
     title: 'Verify Digital OD Pass',
     description: 'Scan or enter an OD Pass ID / QR token to verify live institutional authenticity.',
     icon: QrCode,
+  },
+  '/faculty/events/create': {
+    title: 'Create Institutional Event',
+    description: 'Create and publish faculty-organized events for student registration and Event OD submission.',
+    icon: FilePlus2,
+  },
+  '/faculty/events': {
+    title: 'My Event Management',
+    description: 'Manage your created events, participant rosters, and Event OD submissions to AHOD & HOD.',
+    icon: Sparkles,
+  },
+  '/faculty/events/tracking': {
+    title: 'Event-Wise OD Approval Tracking',
+    description: 'Monitor participant counts across Pending AHOD, Pending HOD, Approved, Rejected, and Revoked stages.',
+    icon: ClipboardList,
+  },
+  '/faculty/certificates': {
+    title: 'Event Certificates & Google Drive',
+    description: 'Verify submitted student event certificates and configure Google Drive auto-sync.',
+    icon: Award,
   },
   '/faculty/reports': {
     title: 'Official REC PassProof Reports & Exports',
@@ -409,6 +434,11 @@ const EXACT_ROUTE_HEADERS: Record<string, Omit<RouteHeaderMeta, 'roleLabel'>> = 
     title: 'Event-Wise OD Approval Tracking',
     description: 'Monitor participant counts across Pending AHOD, Pending HOD, Approved, Rejected, and Revoked stages.',
     icon: ClipboardList,
+  },
+  '/event-head/certificates': {
+    title: 'Event Certificates & Google Drive',
+    description: 'Verify submitted student event certificates and configure Google Drive auto-sync.',
+    icon: Award,
   },
   '/event-head/approved': {
     title: 'Approved Event OD Records',

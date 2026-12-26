@@ -5,7 +5,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { Pencil, Plus, Save, ShieldCheck, ShieldOff, UserCog } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, UserCog } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { Button } from '@/components/ui/button';
@@ -111,6 +111,62 @@ export function UserManagementPage() {
     isStaff?: boolean;
   } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+  const [resetTarget, setResetTarget] = useState<{
+    id: string;
+    full_name: string;
+    identifierCode?: string | null;
+    roles: AppRole[];
+  } | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [showResetPw, setShowResetPw] = useState(false);
+  const [resettingPw, setResettingPw] = useState(false);
+
+  const generateStrongTempPassword = () => {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghjkmnpqrstuvwxyz';
+    const digits = '23456789';
+    const special = '!@#$%';
+    const all = upper + lower + digits + special;
+    const arr = [
+      upper[Math.floor(Math.random() * upper.length)]!,
+      lower[Math.floor(Math.random() * lower.length)]!,
+      digits[Math.floor(Math.random() * digits.length)]!,
+      special[Math.floor(Math.random() * special.length)]!,
+    ];
+    for (let i = 0; i < 8; i++) arr.push(all[Math.floor(Math.random() * all.length)]!);
+    setResetPassword(arr.sort(() => Math.random() - 0.5).join(''));
+    setShowResetPw(true);
+  };
+
+  const handleConfirmResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    if (resetPassword.length < 8) {
+      toast.error('Temporary password must be at least 8 characters.');
+      return;
+    }
+    setResettingPw(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('admin-reset-password', {
+        body: {
+          target_user_id: resetTarget.id,
+          new_password: resetPassword,
+        },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      toast.success(
+        `Password reset for ${resetTarget.full_name}. Mandatory password change will be enforced on next login.`,
+      );
+      setResetTarget(null);
+      setResetPassword('');
+      setShowResetPw(false);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setResettingPw(false);
+    }
+  };
 
   const usersQuery = useQuery({
     queryKey: ['admin-users'],
@@ -427,7 +483,24 @@ export function UserManagementPage() {
                       </Badge>
                     ))}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setResetTarget({
+                          id: u.id,
+                          full_name: u.full_name,
+                          identifierCode: u.identifierCode,
+                          roles: u.roles,
+                        });
+                        setResetPassword('');
+                        setShowResetPw(false);
+                      }}
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      Reset Password
+                    </Button>
                     <Button
                       size="sm"
                       variant="outline"
@@ -506,7 +579,24 @@ export function UserManagementPage() {
                         {u.is_active ? 'Active' : 'Inactive'}
                       </Badge>
                     </td>
-                    <td className="p-3.5 text-right">
+                    <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setResetTarget({
+                            id: u.id,
+                            full_name: u.full_name,
+                            identifierCode: u.identifierCode,
+                            roles: u.roles,
+                          });
+                          setResetPassword('');
+                          setShowResetPw(false);
+                        }}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Reset Password
+                      </Button>
                       <Button
                         size="sm"
                         variant={u.is_active ? 'destructive' : 'outline'}
@@ -822,6 +912,106 @@ export function UserManagementPage() {
                 <Button type="submit" size="sm" disabled={editSaving}>
                   <Save className="h-3.5 w-3.5" />
                   {editSaving ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Admin Reset Password Modal */}
+      <Dialog
+        open={Boolean(resetTarget)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setResetTarget(null);
+            setResetPassword('');
+            setShowResetPw(false);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-primary-container">
+              <KeyRound className="h-5 w-5" />
+              Reset User Password
+            </DialogTitle>
+            <DialogDescription>
+              Resets the Supabase Auth password, invalidates active sessions, and enforces password change on next login.
+            </DialogDescription>
+          </DialogHeader>
+          {resetTarget && (
+            <form onSubmit={handleConfirmResetPassword} className="space-y-4">
+              <div className="rounded-xl border border-border-subtle bg-surface-container-low p-3 space-y-1.5 text-xs">
+                <div className="font-extrabold text-sm text-text-primary">{resetTarget.full_name}</div>
+                {resetTarget.identifierCode && (
+                  <div className="font-mono text-primary-container font-bold">
+                    ID: {resetTarget.identifierCode}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {resetTarget.roles.map((r) => (
+                    <Badge key={r} variant="lavender">
+                      {ROLE_LABELS[r]}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="admin-reset-pw">Temporary Password</Label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={generateStrongTempPassword}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Generate Temporary Password
+                  </Button>
+                </div>
+                <div className="relative">
+                  <Input
+                    id="admin-reset-pw"
+                    type={showResetPw ? 'text' : 'password'}
+                    placeholder="Enter custom or generated temporary password..."
+                    value={resetPassword}
+                    onChange={(e) => setResetPassword(e.target.value)}
+                    required
+                    minLength={8}
+                    className="pr-10"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showResetPw ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowResetPw((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                  >
+                    {showResetPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  Min 8 chars with uppercase, lowercase, number, and special character.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={resettingPw}
+                  onClick={() => {
+                    setResetTarget(null);
+                    setResetPassword('');
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" disabled={resettingPw}>
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {resettingPw ? 'Resetting...' : 'Confirm Reset'}
                 </Button>
               </div>
             </form>

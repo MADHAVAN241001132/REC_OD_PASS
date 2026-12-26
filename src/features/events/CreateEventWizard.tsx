@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -54,6 +54,11 @@ export function CreateEventWizard() {
   const isEditing = Boolean(editEventId);
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const isFacultyPortal = location.pathname.startsWith('/faculty');
+  const eventsBase = isFacultyPortal ? '/faculty/events' : '/event-head/events';
+  const portalDash = isFacultyPortal ? '/faculty/dashboard' : '/event-head/dashboard';
+  const portalLabel = isFacultyPortal ? 'Faculty' : 'Event Head';
   const queryClient = useQueryClient();
   const { dateStr: todayIST } = getISTParts();
 
@@ -254,7 +259,7 @@ export function CreateEventWizard() {
         toast.success('Event updated successfully.');
         await queryClient.invalidateQueries({ queryKey: ['eh-events'] });
         await queryClient.invalidateQueries({ queryKey: ['event-detail', editEventId] });
-        navigate(`/event-head/events/${editEventId}`);
+        navigate(`${eventsBase}/${editEventId}`);
         return;
       }
 
@@ -299,7 +304,7 @@ export function CreateEventWizard() {
       if (error || !created) throw error ?? new Error('Failed to create event.');
       toast.success(publishNow ? 'Event published for eligible students!' : 'Event saved as draft.');
       await queryClient.invalidateQueries({ queryKey: ['eh-events'] });
-      navigate(`/event-head/events/${created.id}`);
+      navigate(`${eventsBase}/${created.id}`);
     } catch (err) {
       toast.error(extractErrorMessage(err));
     } finally {
@@ -319,8 +324,8 @@ export function CreateEventWizard() {
     <AppShell
       title={isEditing ? 'Edit Institutional Event' : 'Create Institutional Event'}
       breadcrumbs={[
-        { label: 'Event Head', to: '/event-head/dashboard' },
-        { label: 'My Events', to: '/event-head/events' },
+        { label: portalLabel, to: portalDash },
+        { label: 'My Events', to: eventsBase },
         { label: isEditing ? 'Edit Event' : 'Create Event' },
       ]}
     >

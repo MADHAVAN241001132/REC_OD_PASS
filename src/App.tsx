@@ -36,7 +36,10 @@ import { TimetableManagementPage } from '@/features/timetable/TimetableManagemen
 
 import { StudentDashboard } from '@/features/student/StudentDashboard';
 import { ApplyOdPage } from '@/features/student/ApplyOdPage';
+import { AppShell } from '@/layouts/AppShell';
 import { StudentEventsPage } from '@/features/student/StudentEventsPage';
+import { StudentCertificatesPage } from '@/features/certificates/StudentCertificatesPage';
+import { FacultyCertificatesPage } from '@/features/certificates/FacultyCertificatesPage';
 import {
   StudentPassesPage,
   StudentRecordsPage,
@@ -168,6 +171,7 @@ export function App() {
               <Route path="/student/records" element={<StudentRecordsPage />} />
               <Route path="/student/passes" element={<StudentPassesPage />} />
               <Route path="/student/timetable" element={<StudentTimetablePage />} />
+              <Route path="/student/certificates" element={<AppShell title="My Event Certificates"><StudentCertificatesPage /></AppShell>} />
               <Route path="/student/reports" element={<RoleReportsPage role="student" basePath="/student" />} />
             </Route>
 
@@ -180,6 +184,12 @@ export function App() {
               <Route path="/faculty/class-summary" element={<FacultyClassSummaryPage />} />
               <Route path="/faculty/student-search" element={<Navigate to="/faculty/class-summary" replace />} />
               <Route path="/faculty/verify" element={<FacultyVerifyPassPage />} />
+              <Route path="/faculty/events/create" element={<CreateEventWizard />} />
+              <Route path="/faculty/events" element={<MyEventsPage />} />
+              <Route path="/faculty/events/tracking" element={<EventTrackingPage />} />
+              <Route path="/faculty/events/:eventId/edit" element={<CreateEventWizard />} />
+              <Route path="/faculty/events/:eventId" element={<ManageEventParticipantsPage />} />
+              <Route path="/faculty/certificates" element={<AppShell title="Post-Event Certificates & Drive"><FacultyCertificatesPage /></AppShell>} />
               <Route path="/faculty/reports" element={<RoleReportsPage role="faculty" basePath="/faculty" />} />
             </Route>
 
@@ -249,6 +259,7 @@ export function App() {
                 element={<ManageEventParticipantsPage />}
               />
               <Route path="/event-head/tracking" element={<EventTrackingPage />} />
+              <Route path="/event-head/certificates" element={<AppShell title="Post-Event Certificates & Drive"><FacultyCertificatesPage /></AppShell>} />
               <Route path="/event-head/approved" element={<EventHeadRecordsPage mode="approved" />} />
               <Route path="/event-head/rejected" element={<EventHeadRecordsPage mode="rejected" />} />
               <Route path="/event-head/revoked" element={<EventHeadRecordsPage mode="revoked" />} />

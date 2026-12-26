@@ -40,6 +40,30 @@ interface StaffPeriodStudent {
   status_label: string;
 }
 
+function formatDuration(startTime: string, endTime: string): string {
+  const mins = Math.max(0, toMinutes(endTime) - toMinutes(startTime));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
+}
+
+const SUBJECT_ACCENTS = [
+  { border: '#681B91', bg: '#F8F2FC', badge: '#681B91' }, // REC Purple
+  { border: '#0D9488', bg: '#F0FDFA', badge: '#0F766E' }, // Teal
+  { border: '#2563EB', bg: '#EFF6FF', badge: '#1D4ED8' }, // Blue
+  { border: '#D97706', bg: '#FFFBEB', badge: '#B45309' }, // Gold/Amber
+  { border: '#E11D48', bg: '#FFF1F2', badge: '#BE123C' }, // Rose
+  { border: '#4F46E5', bg: '#EEF2FF', badge: '#4338CA' }, // Indigo
+  { border: '#16A34A', bg: '#F0FDF4', badge: '#15803D' }, // Emerald
+];
+
+const CALENDAR_START_MIN = 8 * 60; // 08:00
+const CALENDAR_END_MIN = 17 * 60; // 17:00
+const PX_PER_MIN = 1.45;
+const CALENDAR_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+
 function addDaysISO(isoDate: string, delta: number): string {
   const d = new Date(`${isoDate}T12:00:00+05:30`);
   d.setDate(d.getDate() + delta);
@@ -112,9 +136,18 @@ export function WeeklyTimetableGrid({
     [weekMonday],
   );
 
-  const periodNumbers = useMemo(() => {
-    const nums = Array.from(new Set(periods.map((p) => p.period_number))).sort((a, b) => a - b);
-    return nums.length > 0 ? nums : [1, 2, 3, 4, 5, 6, 7];
+  const subjectLegend = useMemo(() => {
+    const map = new Map<string, { code: string; name: string; accent: (typeof SUBJECT_ACCENTS)[number] }>();
+    const codes = Array.from(new Set(periods.map((p) => p.subject_code || p.subject_id))).sort();
+    codes.forEach((code, idx) => {
+      const sample = periods.find((p) => (p.subject_code || p.subject_id) === code);
+      map.set(code, {
+        code,
+        name: sample?.subject_name || code,
+        accent: SUBJECT_ACCENTS[idx % SUBJECT_ACCENTS.length]!,
+      });
+    });
+    return map;
   }, [periods]);
 
   const getStudentMatches = (period: TimetablePeriod, dateISO: string): OdPass[] => {
@@ -311,131 +344,216 @@ export function WeeklyTimetableGrid({
         </div>
       </div>
 
-      {/* Desktop Weekly Timetable Grid */}
+      {/* Subject Colour Legend */}
+      {subjectLegend.size > 0 && (
+        <div className="rounded-xl border border-border-subtle bg-surface-white px-3.5 py-2.5 shadow-rec-card flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+          <span className="font-extrabold uppercase tracking-wider text-text-muted">Subjects:</span>
+          {Array.from(subjectLegend.values()).map((item) => (
+            <span key={item.code} className="inline-flex items-center gap-1.5 font-semibold text-text-primary">
+              <span
+                className="h-2.5 w-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: item.accent.border }}
+              />
+              <span className="font-bold text-primary-container">{item.code}</span>
+              <span className="text-text-muted hidden sm:inline">— {item.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Desktop Calendar-Style Weekly Timetable Grid */}
       {viewLayout === 'weekly' && (
         <div className="hidden md:block overflow-x-auto rounded-xl border border-border-subtle bg-surface-white shadow-rec-card">
-          <table className="w-full text-xs border-collapse min-w-[780px]">
-            <thead>
-              <tr className="bg-[#F3E8FA] text-[#681B91]">
-                <th className="p-3 text-left font-extrabold border-b border-r border-border-subtle w-36">
-                  Time Slot
-                </th>
-                {weekDays.map((d) => {
-                  const isToday = d.dateISO === todayIST;
-                  return (
-                    <th
-                      key={d.value}
+          <div className="min-w-[820px]">
+            {/* Day Header Row */}
+            <div className="grid grid-cols-[68px_repeat(5,minmax(0,1fr))] border-b border-border-subtle bg-[#F8F4FC]">
+              <div className="p-2.5 text-[11px] font-extrabold text-primary-container border-r border-border-subtle flex items-center justify-center">
+                Time
+              </div>
+              {weekDays.map((d) => {
+                const isToday = d.dateISO === todayIST;
+                return (
+                  <div
+                    key={d.value}
+                    className={cn(
+                      'p-2.5 text-center border-r border-border-subtle last:border-r-0',
+                      isToday && 'bg-[#681B91] text-white',
+                    )}
+                  >
+                    <div className="text-xs font-extrabold">{d.label}</div>
+                    <div
                       className={cn(
-                        'p-3 text-left font-extrabold border-b border-r border-border-subtle last:border-r-0',
-                        isToday && 'bg-[#681B91] text-white',
+                        'text-[10px] font-semibold',
+                        isToday ? 'text-[#E9B949]' : 'text-text-muted',
                       )}
                     >
-                      <div>{d.label}</div>
-                      <div className={cn('text-[10px] font-semibold', isToday ? 'text-[#E9B949]' : 'text-text-muted')}>
-                        {formatDateReadable(d.dateISO)}
-                      </div>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {periodNumbers.map((pNum) => {
-                const slotSample = periods.find((p) => p.period_number === pNum);
-                const slotLabel = slotSample
-                  ? `${formatTime12h(slotSample.start_time)} – ${formatTime12h(slotSample.end_time)}`
-                  : `Slot ${pNum}`;
-                return (
-                <tr key={pNum} className="border-b border-border-subtle last:border-b-0">
-                  <td className="p-2.5 text-[11px] font-extrabold text-primary border-r border-border-subtle bg-surface-container-low align-top whitespace-nowrap">
-                    {slotLabel}
-                  </td>
-                  {weekDays.map((d) => {
-                    const cellPeriods = periods.filter(
-                      (p) => p.day_of_week === d.value && p.period_number === pNum,
-                    );
-                    const isToday = d.dateISO === todayIST;
-
-                    if (cellPeriods.length === 0) {
-                      return (
-                        <td
-                          key={d.value}
-                          className={cn(
-                            'p-2.5 border-r border-border-subtle last:border-r-0 text-[11px] text-text-muted align-top',
-                            isToday && 'bg-[#F3E8FA]/20',
-                          )}
-                        >
-                          Free Period
-                        </td>
-                      );
-                    }
-
-                    return (
-                      <td
-                        key={d.value}
-                        className={cn(
-                          'p-2 border-r border-border-subtle last:border-r-0 align-top space-y-1.5',
-                          isToday && 'bg-[#F3E8FA]/25',
-                        )}
-                      >
-                        {cellPeriods.map((period) => {
-                          const isCurrentPeriod =
-                            isToday &&
-                            nowMinutes >= toMinutes(period.start_time) &&
-                            nowMinutes <= toMinutes(period.end_time);
-                          const stuMatches =
-                            mode === 'student' ? getStudentMatches(period, d.dateISO) : [];
-                          const staffMatches =
-                            mode !== 'student' ? getStaffMatches(period, d.dateISO) : [];
-                          const hasOd = stuMatches.length > 0 || staffMatches.length > 0;
-
-                          return (
-                            <button
-                              key={period.id}
-                              type="button"
-                              onClick={() => openPeriodDetails(period, d.dateISO)}
-                              className={cn(
-                                'w-full text-left rounded-lg border p-2 transition-all hover:shadow-sm',
-                                hasOd && mode === 'student'
-                                  ? 'border-[#1E7E34] bg-[#E8F5E9]'
-                                  : isCurrentPeriod
-                                    ? 'border-[#681B91] bg-[#F3E8FA]'
-                                    : 'border-border-subtle bg-surface-white hover:border-[#681B91]/50',
-                              )}
-                            >
-                              <div className="font-bold text-primary-container leading-tight">
-                                {period.subject_code}
-                              </div>
-                              <div className="font-semibold text-text-primary leading-snug mt-0.5">
-                                {period.subject_name}
-                              </div>
-                              <div className="text-[10px] text-text-muted mt-0.5">
-                                {formatTime12h(period.start_time)} – {formatTime12h(period.end_time)}
-                              </div>
-                              <div className="text-[10px] text-text-muted">
-                                {mode === 'student' ? period.faculty_name : period.class_name}
-                              </div>
-                              {mode === 'student' && stuMatches.length > 0 && (
-                                <span className="mt-1 inline-block rounded-full bg-[#1E7E34] text-white px-2 py-0.5 text-[10px] font-bold">
-                                  Approved OD
-                                </span>
-                              )}
-                              {mode !== 'student' && staffMatches.length > 0 && (
-                                <span className="mt-1 inline-block rounded-full bg-[#FFF8E1] border border-[#FFE082] text-[#B78103] px-2 py-0.5 text-[10px] font-bold">
-                                  {staffMatches.length} {staffMatches.length === 1 ? 'Student' : 'Students'} on OD
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </td>
-                    );
-                  })}
-                </tr>
+                      {formatDateReadable(d.dateISO)}
+                    </div>
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
+            </div>
+
+            {/* Proportional Time Grid */}
+            <div
+              className="grid grid-cols-[68px_repeat(5,minmax(0,1fr))] relative"
+              style={{ height: `${(CALENDAR_END_MIN - CALENDAR_START_MIN) * PX_PER_MIN}px` }}
+            >
+              {/* Time Gutter */}
+              <div className="relative border-r border-border-subtle bg-surface-container-low">
+                {CALENDAR_HOURS.map((hr) => {
+                  const topPx = (hr * 60 - CALENDAR_START_MIN) * PX_PER_MIN;
+                  return (
+                    <div
+                      key={hr}
+                      className="absolute left-0 right-0 -translate-y-2 px-2 text-right text-[10px] font-bold text-text-muted"
+                      style={{ top: `${topPx}px` }}
+                    >
+                      {String(hr).padStart(2, '0')}:00
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Monday - Friday Columns */}
+              {weekDays.map((d) => {
+                const isToday = d.dateISO === todayIST;
+                const daySlots = periods
+                  .filter((p) => p.day_of_week === d.value)
+                  .sort((a, b) => toMinutes(a.start_time) - toMinutes(b.start_time));
+
+                // Assign overlap lanes for simultaneous sessions
+                const laneEnds: number[] = [];
+                const positioned = daySlots.map((p) => {
+                  const sMin = toMinutes(p.start_time);
+                  const eMin = Math.max(sMin + 25, toMinutes(p.end_time));
+                  let lane = laneEnds.findIndex((end) => end <= sMin);
+                  if (lane === -1) {
+                    lane = laneEnds.length;
+                    laneEnds.push(eMin);
+                  } else {
+                    laneEnds[lane] = eMin;
+                  }
+                  return { p, sMin, eMin, lane };
+                });
+                const totalLanes = Math.max(1, laneEnds.length);
+
+                return (
+                  <div
+                    key={d.value}
+                    className="relative border-r border-border-subtle last:border-r-0"
+                    style={{
+                      backgroundImage: isToday
+                        ? 'repeating-linear-gradient(135deg, rgba(104,27,145,0.035) 0px, rgba(104,27,145,0.035) 6px, rgba(255,255,255,0.6) 6px, rgba(255,255,255,0.6) 12px)'
+                        : 'repeating-linear-gradient(135deg, rgba(148,163,184,0.05) 0px, rgba(148,163,184,0.05) 6px, rgba(255,255,255,0.8) 6px, rgba(255,255,255,0.8) 12px)',
+                    }}
+                  >
+                    {/* Hourly grid lines */}
+                    {CALENDAR_HOURS.slice(0, -1).map((hr) => (
+                      <div
+                        key={hr}
+                        className="absolute left-0 right-0 border-t border-border-subtle/70 pointer-events-none"
+                        style={{ top: `${(hr * 60 - CALENDAR_START_MIN) * PX_PER_MIN}px` }}
+                      />
+                    ))}
+
+                    {/* Current time indicator */}
+                    {isToday && nowMinutes >= CALENDAR_START_MIN && nowMinutes <= CALENDAR_END_MIN && (
+                      <div
+                        className="absolute left-0 right-0 z-20 border-t-2 border-[#E9B949] pointer-events-none flex items-center"
+                        style={{ top: `${(nowMinutes - CALENDAR_START_MIN) * PX_PER_MIN}px` }}
+                      >
+                        <span className="h-2 w-2 rounded-full bg-[#681B91] -ml-1" />
+                      </div>
+                    )}
+
+                    {/* Session Cards */}
+                    {positioned.map(({ p, sMin, eMin, lane }) => {
+                      const topPx = Math.max(0, (sMin - CALENDAR_START_MIN) * PX_PER_MIN) + 2;
+                      const heightPx = Math.max(46, (eMin - sMin) * PX_PER_MIN - 4);
+                      const widthPct = 100 / totalLanes;
+                      const leftPct = lane * widthPct;
+
+                      const stuMatches = mode === 'student' ? getStudentMatches(p, d.dateISO) : [];
+                      const staffMatches = mode !== 'student' ? getStaffMatches(p, d.dateISO) : [];
+                      const hasOd = stuMatches.length > 0 || staffMatches.length > 0;
+                      const isCurrent = isToday && nowMinutes >= sMin && nowMinutes <= eMin;
+                      const accent = subjectLegend.get(p.subject_code || p.subject_id)?.accent ?? SUBJECT_ACCENTS[0]!;
+                      const isLab = (p.session_type || '').toLowerCase() === 'lab';
+
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => openPeriodDetails(p, d.dateISO)}
+                          style={{
+                            top: `${topPx}px`,
+                            height: `${heightPx}px`,
+                            left: `calc(${leftPct}% + 3px)`,
+                            width: `calc(${widthPct}% - 6px)`,
+                            borderLeftColor: hasOd && mode === 'student' ? '#1E7E34' : accent.border,
+                            backgroundColor:
+                              hasOd && mode === 'student'
+                                ? '#E8F5E9'
+                                : isCurrent
+                                  ? '#F6EEFC'
+                                  : '#FFFFFF',
+                          }}
+                          className={cn(
+                            'absolute z-10 text-left rounded-lg border border-border-subtle border-l-4 px-2 py-1.5 shadow-sm transition-all hover:shadow-md hover:z-30 overflow-hidden flex flex-col justify-between',
+                            isCurrent && 'ring-1 ring-[#681B91]',
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[11px] font-extrabold text-text-primary truncate">
+                                {p.subject_code}
+                              </span>
+                              <span
+                                className="rounded px-1 py-0.2 text-[9px] font-bold uppercase shrink-0"
+                                style={{
+                                  backgroundColor: isLab ? '#681B91' : '#F3E8FA',
+                                  color: isLab ? '#FFFFFF' : '#681B91',
+                                }}
+                              >
+                                {isLab ? 'LAB' : 'THEORY'}
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-semibold text-text-primary leading-tight line-clamp-1">
+                              {p.subject_name}
+                            </div>
+                            <div className="text-[9.5px] text-text-muted leading-tight">
+                              {formatTime12h(p.start_time)} – {formatTime12h(p.end_time)} ({formatDuration(p.start_time, p.end_time)})
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 text-[9.5px] text-text-muted truncate">
+                            <span className="truncate">
+                              {mode === 'student'
+                                ? p.faculty_name
+                                : [p.teaching_group, p.student_group !== 'ALL' ? p.student_group : null]
+                                    .filter(Boolean)
+                                    .join(' • ') || p.class_name}
+                            </span>
+                            {mode === 'student' && stuMatches.length > 0 && (
+                              <span className="rounded-full bg-[#1E7E34] text-white px-1.5 py-0.2 text-[9px] font-bold shrink-0">
+                                OD
+                              </span>
+                            )}
+                            {mode !== 'student' && staffMatches.length > 0 && (
+                              <span className="rounded-full bg-[#FFF8E1] border border-[#FFE082] text-[#B78103] px-1.5 py-0.2 text-[9px] font-bold shrink-0">
+                                {staffMatches.length} OD
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 
@@ -447,7 +565,7 @@ export function WeeklyTimetableGrid({
             size="sm"
             variant="outline"
             onClick={() => {
-              const prevDay = selectedDay <= 1 ? 6 : selectedDay - 1;
+              const prevDay = selectedDay <= 1 ? 5 : selectedDay - 1;
               if (selectedDay <= 1) setWeekMonday((w) => addDaysISO(w, -7));
               setSelectedDay(prevDay);
             }}
@@ -461,7 +579,7 @@ export function WeeklyTimetableGrid({
             variant="secondary"
             onClick={() => {
               setWeekMonday(getMondayOfWeek(todayIST));
-              setSelectedDay(dayOfWeek <= 6 ? dayOfWeek : 1);
+              setSelectedDay(dayOfWeek >= 1 && dayOfWeek <= 5 ? dayOfWeek : 1);
             }}
           >
             Today
@@ -471,8 +589,8 @@ export function WeeklyTimetableGrid({
             size="sm"
             variant="outline"
             onClick={() => {
-              const nextDay = selectedDay >= 6 ? 1 : selectedDay + 1;
-              if (selectedDay >= 6) setWeekMonday((w) => addDaysISO(w, 7));
+              const nextDay = selectedDay >= 5 ? 1 : selectedDay + 1;
+              if (selectedDay >= 5) setWeekMonday((w) => addDaysISO(w, 7));
               setSelectedDay(nextDay);
             }}
           >
@@ -757,7 +875,8 @@ export function WeeklyTimetableGrid({
                       <p className="text-text-muted py-2">No enrolled students found for this session.</p>
                     ) : (
                       <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                        {enrolledStudents
+                        {[...enrolledStudents]
+                          .sort((a, b) => a.roll_no.localeCompare(b.roll_no, undefined, { numeric: true }))
                           .filter((st) => {
                             const q = modalSearch.trim().toLowerCase();
                             if (!q) return true;

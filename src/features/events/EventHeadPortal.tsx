@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -619,6 +619,13 @@ export function CreateEventPage() {
 export function MyEventsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const isFacultyPortal = location.pathname.startsWith('/faculty');
+  const eventsBase = isFacultyPortal ? '/faculty/events' : '/event-head/events';
+  const createPath = isFacultyPortal ? '/faculty/events/create' : '/event-head/create';
+  const trackingPath = isFacultyPortal ? '/faculty/events/tracking' : '/event-head/tracking';
+  const portalDash = isFacultyPortal ? '/faculty/dashboard' : '/event-head/dashboard';
+  const portalLabel = isFacultyPortal ? 'Faculty' : 'Event Head';
   const [lifecycleTab, setLifecycleTab] = useState<'all' | 'draft' | 'upcoming' | 'ongoing' | 'completed' | 'cancelled'>('all');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'newest' | 'upcoming' | 'name'>('newest');
@@ -677,7 +684,7 @@ export function MyEventsPage() {
   return (
     <AppShell
       title="My Events"
-      breadcrumbs={[{ label: 'Event Head', to: '/event-head/dashboard' }, { label: 'My Events' }]}
+      breadcrumbs={[{ label: portalLabel, to: portalDash }, { label: 'My Events' }]}
     >
       <div className="space-y-4">
         <div className="rounded-2xl border border-border/70 bg-white p-4 space-y-3">
@@ -721,7 +728,7 @@ export function MyEventsPage() {
             title="No matching events"
             description="Create an event or clear filters to view your events."
             actionLabel="Create Event"
-            onAction={() => navigate('/event-head/create')}
+            onAction={() => navigate(createPath)}
           />
         ) : (
           <ResponsiveCardGrid variant="detail">
@@ -729,14 +736,14 @@ export function MyEventsPage() {
               <EventCard
                 key={ev.id}
                 event={ev}
-                onManage={() => navigate(`/event-head/events/${ev.id}`)}
+                onManage={() => navigate(`${eventsBase}/${ev.id}`)}
                 actions={
                   <div className="grid grid-cols-2 gap-2">
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => navigate(`/event-head/events/${ev.id}/edit`)}
+                      onClick={() => navigate(`${eventsBase}/${ev.id}/edit`)}
                     >
                       <Pencil className="h-3.5 w-3.5" />
                       Edit Event
@@ -745,7 +752,7 @@ export function MyEventsPage() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => navigate(`/event-head/tracking`)}
+                      onClick={() => navigate(trackingPath)}
                     >
                       Track OD
                     </Button>
@@ -904,13 +911,14 @@ export function ManageEventParticipantsPage() {
   };
 
   const ev = eventQuery.data;
+  const isFacRoute = window.location.pathname.startsWith('/faculty');
 
   return (
     <AppShell
       title={ev ? `Manage: ${ev.event_name}` : 'Manage Event Participants'}
       breadcrumbs={[
-        { label: 'Event Head', to: '/event-head/dashboard' },
-        { label: 'My Events', to: '/event-head/events' },
+        { label: isFacRoute ? 'Faculty' : 'Event Head', to: isFacRoute ? '/faculty/dashboard' : '/event-head/dashboard' },
+        { label: 'My Events', to: isFacRoute ? '/faculty/events' : '/event-head/events' },
         { label: 'Participants' },
       ]}
     >
@@ -1430,10 +1438,15 @@ export function EventTrackingPage() {
     });
   }, [filtered]);
 
+  const isFacTrackRoute = window.location.pathname.startsWith('/faculty');
+
   return (
     <AppShell
       title="Event OD Approval Tracking"
-      breadcrumbs={[{ label: 'Event Head', to: '/event-head/dashboard' }, { label: 'Tracking' }]}
+      breadcrumbs={[
+        { label: isFacTrackRoute ? 'Faculty' : 'Event Head', to: isFacTrackRoute ? '/faculty/dashboard' : '/event-head/dashboard' },
+        { label: 'Tracking' },
+      ]}
     >
       <div className="space-y-4">
         <AdvancedFilters
