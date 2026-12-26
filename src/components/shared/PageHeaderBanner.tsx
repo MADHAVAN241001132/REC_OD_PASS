@@ -33,9 +33,9 @@ export function PageHeaderBanner({
         className,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1.5 min-w-0 flex-1">
-          <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-[#F9D67A]">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="space-y-1.5 min-w-0 w-full md:flex-1">
+          <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-[#F9D67A] max-w-full">
             {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
             <span className="truncate">{roleLabel}</span>
           </div>
@@ -51,7 +51,7 @@ export function PageHeaderBanner({
         </div>
 
         {(metrics?.length || actions) && (
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto md:shrink-0">
             {metrics?.map((m) => (
               <div
                 key={m.label}

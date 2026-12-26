@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Clock, Download, Search, ShieldCheck } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, Download, Search, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -20,17 +20,16 @@ import type {
   OdPass,
   TimetablePeriod,
 } from '@/types/domain';
-import {
-  fetchTimetableSessionStudents,
-  type FacultyTimetableApprovedOd,
-  type TimetableSessionStudent,
-} from '@/services/passproofService';
+import type { FacultyTimetableApprovedOd } from '@/services/passproofService';
 
 interface StaffPeriodStudent {
   id: string;
   student_name: string;
+  register_number: string;
   roll_no: string;
+  section: string;
   class_name: string;
+  od_category: string;
   event_or_reason: string;
   pass_id: string;
   start_time: string;
@@ -124,8 +123,6 @@ export function WeeklyTimetableGrid({
   } | null>(null);
   const [modalSearch, setModalSearch] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
-  const [enrolledStudents, setEnrolledStudents] = useState<TimetableSessionStudent[]>([]);
-  const [loadingEnrolled, setLoadingEnrolled] = useState(false);
 
   const weekDays = useMemo(
     () =>
@@ -179,8 +176,11 @@ export function WeeklyTimetableGrid({
           .map((item) => ({
             id: `${item.od_record_id}-${item.student_id}`,
             student_name: item.student_name ?? 'Student',
+            register_number: item.register_number ?? item.roll_no ?? '-',
             roll_no: item.roll_no ?? '-',
+            section: item.section ?? '',
             class_name: item.class_name ?? period.class_name ?? '-',
+            od_category: `${item.application_category || 'advance'} / ${item.od_type || 'individual'}`,
             event_or_reason: item.event_or_reason ?? 'Approved On-Duty',
             pass_id: item.pass_id ?? '-',
             start_time: item.od_start_time,
@@ -205,8 +205,11 @@ export function WeeklyTimetableGrid({
         .map((n) => ({
           id: n.id,
           student_name: n.student_name ?? 'Student',
+          register_number: n.roll_no ?? '-',
           roll_no: n.roll_no ?? '-',
+          section: '',
           class_name: n.class_name ?? period.class_name ?? '-',
+          od_category: 'Approved OD',
           event_or_reason: n.od_reason ?? 'Approved On-Duty',
           pass_id: n.pass_code ?? '-',
           start_time: n.pass_start_time || n.overlap_start,
@@ -231,8 +234,11 @@ export function WeeklyTimetableGrid({
         .map((o) => ({
           id: o.id,
           student_name: o.student_name ?? 'Student',
+          register_number: o.roll_no ?? '-',
           roll_no: o.roll_no ?? '-',
+          section: '',
           class_name: o.class_name ?? period.class_name ?? '-',
+          od_category: `${o.application_category || 'advance'} / ${o.od_type || 'individual'}`,
           event_or_reason: o.event_or_activity_name || o.reason,
           pass_id: o.pass?.pass_id ?? '-',
           start_time: o.start_time,
@@ -245,27 +251,12 @@ export function WeeklyTimetableGrid({
 
   const openPeriodDetails = (period: TimetablePeriod, dateISO: string) => {
     setModalSearch('');
-    setEnrolledStudents([]);
     setModalPeriod({
       period,
       dateISO,
       matchingPasses: mode === 'student' ? getStudentMatches(period, dateISO) : [],
       matchingStudents: mode !== 'student' ? getStaffMatches(period, dateISO) : [],
     });
-    if (mode === 'faculty') {
-      const keys = period.schedule_keys?.length
-        ? period.schedule_keys
-        : period.schedule_key
-          ? [period.schedule_key]
-          : [];
-      if (keys.length > 0) {
-        setLoadingEnrolled(true);
-        void fetchTimetableSessionStudents(keys, period.student_group)
-          .then((rows) => setEnrolledStudents(rows))
-          .catch(() => setEnrolledStudents([]))
-          .finally(() => setLoadingEnrolled(false));
-      }
-    }
   };
 
   const selectedDayObj = weekDays.find((d) => d.value === selectedDay) ?? weekDays[0]!;
@@ -542,7 +533,7 @@ export function WeeklyTimetableGrid({
                             )}
                             {mode !== 'student' && staffMatches.length > 0 && (
                               <span className="rounded-full bg-[#FFF8E1] border border-[#FFE082] text-[#B78103] px-1.5 py-0.2 text-[9px] font-bold shrink-0">
-                                {staffMatches.length} OD
+                                Approved OD ({staffMatches.length})
                               </span>
                             )}
                           </div>
@@ -618,60 +609,159 @@ export function WeeklyTimetableGrid({
           ))}
         </div>
 
-        <div className="space-y-2.5">
+        {/* Calendar-Style Vertical Daily Timeline (P5) */}
+        <div className="rounded-xl border border-border-subtle bg-surface-white shadow-rec-card overflow-hidden">
+          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-border-subtle bg-[#F8F4FC]">
+            <span className="text-xs font-extrabold text-[#681B91]">
+              {selectedDayObj.label} — {formatDateReadable(selectedDayObj.dateISO)}
+            </span>
+            {selectedDayObj.dateISO === todayIST && (
+              <Badge variant="gold">Today</Badge>
+            )}
+          </div>
+
           {dailyPeriods.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border-subtle bg-surface-white p-6 text-center text-xs text-text-muted">
+            <div className="p-6 text-center text-xs text-text-muted">
               No periods scheduled for {selectedDayObj.label} ({formatDateReadable(selectedDayObj.dateISO)}).
             </div>
           ) : (
-            dailyPeriods.map((period) => {
-              const stuMatches =
-                mode === 'student' ? getStudentMatches(period, selectedDayObj.dateISO) : [];
-              const staffMatches =
-                mode !== 'student' ? getStaffMatches(period, selectedDayObj.dateISO) : [];
-              const isCurrentPeriod =
-                selectedDayObj.dateISO === todayIST &&
-                nowMinutes >= toMinutes(period.start_time) &&
-                nowMinutes <= toMinutes(period.end_time);
+            <div
+              className="grid grid-cols-[58px_minmax(0,1fr)] relative"
+              style={{ height: `${(CALENDAR_END_MIN - CALENDAR_START_MIN) * PX_PER_MIN}px` }}
+            >
+              {/* Time Gutter */}
+              <div className="relative border-r border-border-subtle bg-surface-container-low">
+                {CALENDAR_HOURS.map((hr) => (
+                  <div
+                    key={hr}
+                    className="absolute left-0 right-0 -translate-y-2 px-1.5 text-right text-[10px] font-bold text-text-muted"
+                    style={{ top: `${(hr * 60 - CALENDAR_START_MIN) * PX_PER_MIN}px` }}
+                  >
+                    {String(hr).padStart(2, '0')}:00
+                  </div>
+                ))}
+              </div>
 
-              return (
-                <button
-                  key={period.id}
-                  type="button"
-                  onClick={() => openPeriodDetails(period, selectedDayObj.dateISO)}
-                  className={cn(
-                    'w-full text-left rounded-xl border p-4 shadow-rec-card space-y-2',
-                    stuMatches.length > 0
-                      ? 'border-[#1E7E34] bg-[#E8F5E9]/70'
-                      : isCurrentPeriod
-                        ? 'border-[#681B91] bg-[#F3E8FA]/50'
-                        : 'border-border-subtle bg-surface-white',
-                  )}
+              {/* Day Timeline Column */}
+              <div
+                className="relative"
+                style={{
+                  backgroundImage:
+                    selectedDayObj.dateISO === todayIST
+                      ? 'repeating-linear-gradient(135deg, rgba(104,27,145,0.035) 0px, rgba(104,27,145,0.035) 6px, rgba(255,255,255,0.6) 6px, rgba(255,255,255,0.6) 12px)'
+                      : 'repeating-linear-gradient(135deg, rgba(148,163,184,0.05) 0px, rgba(148,163,184,0.05) 6px, rgba(255,255,255,0.8) 6px, rgba(255,255,255,0.8) 12px)',
+                }}
+              >
+                {CALENDAR_HOURS.slice(0, -1).map((hr) => (
+                  <div
+                    key={hr}
+                    className="absolute left-0 right-0 border-t border-border-subtle/70 pointer-events-none"
+                    style={{ top: `${(hr * 60 - CALENDAR_START_MIN) * PX_PER_MIN}px` }}
+                  />
+                ))}
+
+                {/* Lunch Break Indicator (12:30 - 13:20) */}
+                <div
+                  className="absolute left-2 right-2 rounded-md bg-amber-50/70 border border-dashed border-amber-200 px-2 flex items-center text-[10px] font-semibold text-amber-800/80 pointer-events-none"
+                  style={{
+                    top: `${(12 * 60 + 30 - CALENDAR_START_MIN) * PX_PER_MIN}px`,
+                    height: `${50 * PX_PER_MIN}px`,
+                  }}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-extrabold text-primary-container">
-                        {formatTime12h(period.start_time)} – {formatTime12h(period.end_time)} • {period.subject_code}
-                      </span>
-                      <h4 className="text-sm font-bold text-text-primary">{period.subject_name}</h4>
+                  Lunch Break / Mid-Day Slot
+                </div>
+
+                {selectedDayObj.dateISO === todayIST &&
+                  nowMinutes >= CALENDAR_START_MIN &&
+                  nowMinutes <= CALENDAR_END_MIN && (
+                    <div
+                      className="absolute left-0 right-0 z-20 border-t-2 border-[#E9B949] pointer-events-none flex items-center"
+                      style={{ top: `${(nowMinutes - CALENDAR_START_MIN) * PX_PER_MIN}px` }}
+                    >
+                      <span className="h-2 w-2 rounded-full bg-[#681B91] -ml-1" />
                     </div>
-                    {stuMatches.length > 0 && <Badge variant="approved">Approved OD</Badge>}
-                    {staffMatches.length > 0 && (
-                      <Badge variant="pending">
-                        {staffMatches.length} {staffMatches.length === 1 ? 'Student' : 'Students'} on OD
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5 text-primary-container" />
-                      {formatTime12h(period.start_time)} – {formatTime12h(period.end_time)}
-                    </span>
-                    <span>{mode === 'student' ? period.faculty_name : period.class_name}</span>
-                  </div>
-                </button>
-              );
-            })
+                  )}
+
+                {dailyPeriods.map((period) => {
+                  const sMin = toMinutes(period.start_time);
+                  const eMin = Math.max(sMin + 25, toMinutes(period.end_time));
+                  const topPx = Math.max(0, (sMin - CALENDAR_START_MIN) * PX_PER_MIN) + 2;
+                  const heightPx = Math.max(50, (eMin - sMin) * PX_PER_MIN - 4);
+                  const stuMatches =
+                    mode === 'student' ? getStudentMatches(period, selectedDayObj.dateISO) : [];
+                  const staffMatches =
+                    mode !== 'student' ? getStaffMatches(period, selectedDayObj.dateISO) : [];
+                  const isCurrentPeriod =
+                    selectedDayObj.dateISO === todayIST && nowMinutes >= sMin && nowMinutes <= eMin;
+                  const accent =
+                    subjectLegend.get(period.subject_code || period.subject_id)?.accent ??
+                    SUBJECT_ACCENTS[0]!;
+                  const isLab = (period.session_type || '').toLowerCase() === 'lab';
+
+                  return (
+                    <button
+                      key={period.id}
+                      type="button"
+                      onClick={() => openPeriodDetails(period, selectedDayObj.dateISO)}
+                      style={{
+                        top: `${topPx}px`,
+                        height: `${heightPx}px`,
+                        borderLeftColor:
+                          stuMatches.length > 0 && mode === 'student' ? '#1E7E34' : accent.border,
+                        backgroundColor:
+                          stuMatches.length > 0 && mode === 'student'
+                            ? '#E8F5E9'
+                            : isCurrentPeriod
+                              ? '#F6EEFC'
+                              : '#FFFFFF',
+                      }}
+                      className={cn(
+                        'absolute left-2 right-2 z-10 text-left rounded-lg border border-border-subtle border-l-4 px-3 py-1.5 shadow-sm transition-all hover:shadow-md overflow-hidden flex flex-col justify-between',
+                        isCurrentPeriod && 'ring-1 ring-[#681B91]',
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-extrabold text-text-primary">
+                              {period.subject_code}
+                            </span>
+                            <span
+                              className="rounded px-1.5 py-0.2 text-[9px] font-bold uppercase"
+                              style={{
+                                backgroundColor: isLab ? '#681B91' : '#F3E8FA',
+                                color: isLab ? '#FFFFFF' : '#681B91',
+                              }}
+                            >
+                              {isLab ? 'LAB' : 'THEORY'}
+                            </span>
+                            <span className="text-[10px] text-text-muted">
+                              {formatTime12h(period.start_time)} – {formatTime12h(period.end_time)} ({formatDuration(period.start_time, period.end_time)})
+                            </span>
+                          </div>
+                          <div className="text-xs font-bold text-text-primary truncate">
+                            {period.subject_name}
+                          </div>
+                        </div>
+                        <div className="shrink-0">
+                          {stuMatches.length > 0 && <Badge variant="approved">Approved OD</Badge>}
+                          {staffMatches.length > 0 && (
+                            <Badge variant="pending">Approved OD ({staffMatches.length})</Badge>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-[10.5px] text-text-muted truncate">
+                        {mode === 'student'
+                          ? period.faculty_name
+                          : [period.teaching_group, period.student_group !== 'ALL' ? period.student_group : null]
+                              .filter(Boolean)
+                              .join(' • ') || period.class_name}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -835,10 +925,13 @@ export function WeeklyTimetableGrid({
                         <div className="min-w-0 space-y-0.5">
                           <p className="font-bold text-text-primary">
                             {s.student_name}{' '}
-                            <span className="font-mono text-primary-container">({s.roll_no})</span>
+                            <span className="font-mono text-primary-container">
+                              ({s.register_number} / {s.roll_no})
+                            </span>
                           </p>
                           <p className="text-[11px] text-text-muted">
-                            Section: <strong>{s.class_name}</strong> • Event: {s.event_or_reason}
+                            Section: <strong>{s.section ? `Sec ${s.section}` : s.class_name}</strong> • Category:{' '}
+                            <strong>{s.od_category}</strong> • Event: {s.event_or_reason}
                           </p>
                           <p className="text-[11px] text-text-muted">
                             Pass: <strong>{s.pass_id}</strong> • Duration:{' '}
@@ -862,43 +955,6 @@ export function WeeklyTimetableGrid({
                         )}
                       </div>
                     ))}
-                  </div>
-                )}
-                {mode === 'faculty' && (
-                  <div className="space-y-2 border-t border-border-subtle pt-3">
-                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-text-secondary">
-                      Enrolled Students ({loadingEnrolled ? '...' : enrolledStudents.length})
-                    </p>
-                    {loadingEnrolled ? (
-                      <p className="text-text-muted py-2">Loading enrolled students...</p>
-                    ) : enrolledStudents.length === 0 ? (
-                      <p className="text-text-muted py-2">No enrolled students found for this session.</p>
-                    ) : (
-                      <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                        {[...enrolledStudents]
-                          .sort((a, b) => a.roll_no.localeCompare(b.roll_no, undefined, { numeric: true }))
-                          .filter((st) => {
-                            const q = modalSearch.trim().toLowerCase();
-                            if (!q) return true;
-                            return (
-                              st.full_name.toLowerCase().includes(q) ||
-                              st.roll_no.toLowerCase().includes(q) ||
-                              st.register_number.toLowerCase().includes(q)
-                            );
-                          })
-                          .map((st) => (
-                            <div
-                              key={st.student_id}
-                              className="rounded-lg border border-border-subtle bg-surface-white px-2.5 py-1.5 flex items-center justify-between gap-2"
-                            >
-                              <span className="font-semibold text-text-primary truncate">{st.full_name}</span>
-                              <span className="text-[11px] text-text-muted font-mono shrink-0">
-                                {st.register_number} {st.section ? `• Sec ${st.section}` : ''}
-                              </span>
-                            </div>
-                          ))}
-                      </div>
-                    )}
                   </div>
                 )}
               </div>

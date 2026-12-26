@@ -40,6 +40,7 @@ import { AppShell } from '@/layouts/AppShell';
 import { StudentEventsPage } from '@/features/student/StudentEventsPage';
 import { StudentCertificatesPage } from '@/features/certificates/StudentCertificatesPage';
 import { FacultyCertificatesPage } from '@/features/certificates/FacultyCertificatesPage';
+import { FacultyEnrolledStudentsPage } from '@/features/faculty/FacultyEnrolledStudentsPage';
 import {
   StudentPassesPage,
   StudentRecordsPage,
@@ -181,6 +182,7 @@ export function App() {
               <Route path="/faculty/timetable/today" element={<FacultyTimetablePage mode="today" />} />
               <Route path="/faculty/timetable/weekly" element={<FacultyTimetablePage mode="weekly" />} />
               <Route path="/faculty/notifications" element={<FacultyOdNotificationsPage />} />
+              <Route path="/faculty/enrolled-students" element={<FacultyEnrolledStudentsPage />} />
               <Route path="/faculty/class-summary" element={<FacultyClassSummaryPage />} />
               <Route path="/faculty/student-search" element={<Navigate to="/faculty/class-summary" replace />} />
               <Route path="/faculty/verify" element={<FacultyVerifyPassPage />} />
@@ -189,7 +191,6 @@ export function App() {
               <Route path="/faculty/events/tracking" element={<EventTrackingPage />} />
               <Route path="/faculty/events/:eventId/edit" element={<CreateEventWizard />} />
               <Route path="/faculty/events/:eventId" element={<ManageEventParticipantsPage />} />
-              <Route path="/faculty/certificates" element={<AppShell title="Post-Event Certificates & Drive"><FacultyCertificatesPage /></AppShell>} />
               <Route path="/faculty/reports" element={<RoleReportsPage role="faculty" basePath="/faculty" />} />
             </Route>
 

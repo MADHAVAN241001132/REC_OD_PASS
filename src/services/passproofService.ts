@@ -434,8 +434,12 @@ export interface FacultyTimetableApprovedOd {
   subject_name: string;
   class_id: string | null;
   class_name: string;
+  section?: string;
+  teaching_group?: string | null;
+  student_group?: string;
   student_id: string;
   student_name: string;
+  register_number?: string;
   roll_no: string;
   od_record_id: string;
   event_or_reason: string;
@@ -449,6 +453,33 @@ export interface FacultyTimetableApprovedOd {
   pass_record_id: string;
   verification_token: string;
   hod_approved_at: string | null;
+}
+
+export interface FacultyEnrolledStudentRow {
+  subject_id: string;
+  subject_code: string;
+  subject_name: string;
+  subject_type: string;
+  schedule_key: string;
+  teaching_group: string;
+  student_group: string;
+  session_type: string;
+  student_id: string;
+  register_number: string;
+  roll_no: string;
+  full_name: string;
+  email: string | null;
+  department_name: string;
+  section: string;
+  class_name: string;
+}
+
+export async function fetchFacultyEnrolledSubjectsAndStudents(): Promise<
+  FacultyEnrolledStudentRow[]
+> {
+  const { data, error } = await supabase.rpc('get_faculty_enrolled_subjects_and_students');
+  if (error) throw error;
+  return (data ?? []) as FacultyEnrolledStudentRow[];
 }
 
 export async function fetchFacultyTimetableApprovedOds(

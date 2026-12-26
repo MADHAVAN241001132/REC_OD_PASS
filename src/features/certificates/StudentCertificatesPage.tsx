@@ -182,7 +182,8 @@ export function StudentCertificatesPage() {
 
     const pass = Array.isArray(od.od_passes) ? od.od_passes[0] : od.od_passes;
     const ev = od.events;
-    const respUserId = ev?.event_head_id || eventHeadQuery.data?.user_id || null;
+    // P2: Route all student certificate submissions to the authorized department Event Head
+    const respUserId = eventHeadQuery.data?.user_id || ev?.event_head_id || null;
     let respFacultyId: string | null = null;
     if (respUserId) {
       const { data: fac } = await supabase

@@ -6,6 +6,8 @@ import {
   Clock,
   Download,
   Eye,
+  FileSpreadsheet,
+  FileText,
   LifeBuoy,
   Lock,
   MessageSquare,
@@ -27,8 +29,9 @@ import {
 } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
-import { extractErrorMessage, formatDateTimeIST } from '@/lib/utils';
+import { extractErrorMessage, formatDateTimeIST, getISTParts } from '@/lib/utils';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
+import { exportUnifiedReportExcel, exportUnifiedReportPdf } from '@/utils/exportEngine';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import {
   createPrivateSupportSignedUrl,
@@ -55,6 +58,10 @@ export function AdminSupportPage() {
   const [tab, setTab] = useState<(typeof STATUS_TABS)[number]>('all');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [rangeFilter, setRangeFilter] = useState<'all' | 'daily' | 'weekly' | 'monthly' | 'custom'>('all');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
   const [selected, setSelected] = useState<SupportTicketRow | null>(null);
   const [nextStatus, setNextStatus] = useState('');
   const [nextPriority, setNextPriority] = useState('');
@@ -101,22 +108,46 @@ export function AdminSupportPage() {
     },
   });
 
-  const tickets = ticketsQuery.data ?? [];
+  const tickets = useMemo(() => ticketsQuery.data ?? [], [ticketsQuery.data]);
+  const categories = useMemo(
+    () => Array.from(new Set(tickets.map((t) => t.category).filter(Boolean))).sort(),
+    [tickets],
+  );
+  const { dateStr: todayIST } = getISTParts();
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tickets.filter((t) => {
       if (tab === 'urgent' && t.priority !== 'urgent') return false;
       if (tab !== 'all' && tab !== 'urgent' && t.status !== tab) return false;
       if (roleFilter !== 'all' && t.requester_role !== roleFilter) return false;
+      if (categoryFilter !== 'all' && t.category !== categoryFilter) return false;
+      const createdDate = t.created_at.slice(0, 10);
+      if (rangeFilter === 'daily' && createdDate !== todayIST) return false;
+      if (rangeFilter === 'weekly') {
+        const d = new Date(`${todayIST}T12:00:00+05:30`);
+        d.setDate(d.getDate() - 7);
+        if (createdDate < d.toISOString().slice(0, 10)) return false;
+      }
+      if (rangeFilter === 'monthly') {
+        const d = new Date(`${todayIST}T12:00:00+05:30`);
+        d.setDate(d.getDate() - 30);
+        if (createdDate < d.toISOString().slice(0, 10)) return false;
+      }
+      if (rangeFilter === 'custom') {
+        if (customStart && createdDate < customStart) return false;
+        if (customEnd && createdDate > customEnd) return false;
+      }
       if (!q) return true;
       return (
         t.ticket_no.toLowerCase().includes(q) ||
         t.subject.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q) ||
         t.requester_name.toLowerCase().includes(q) ||
         (t.requester_identifier ?? '').toLowerCase().includes(q)
       );
     });
-  }, [tickets, tab, roleFilter, search]);
+  }, [tickets, tab, roleFilter, categoryFilter, rangeFilter, customStart, customEnd, todayIST, search]);
 
   const stats = useMemo(() => {
     const pending = tickets.filter((t) =>
@@ -203,6 +234,93 @@ export function AdminSupportPage() {
     }
   };
 
+  const handleExport = async (kind: 'pdf' | 'excel' | 'csv') => {
+    if (kind === 'csv') {
+      exportRecordsToCsv(
+        'rec_support_tickets',
+        filtered.map((t) => ({
+          TicketID: t.ticket_no,
+          RequesterName: t.requester_name,
+          Identifier: t.requester_identifier ?? '',
+          Role: t.requester_role,
+          Department: 'Information Technology',
+          Category: t.category,
+          QueryDescription: `${t.subject} — ${t.description}`,
+          SubmittedAt: formatDateTimeIST(t.created_at),
+          Status: t.status,
+          AdminRemarks: t.resolution_notes ?? '',
+          ResolvedAt: ['resolved', 'closed'].includes(t.status) ? formatDateTimeIST(t.updated_at) : '',
+        })),
+      );
+      return;
+    }
+
+    const columns = [
+      { key: 'ticket_id', header: 'Ticket ID', isTextId: true },
+      { key: 'requester', header: 'Requester Name' },
+      { key: 'ident', header: 'Register / Staff ID', isTextId: true },
+      { key: 'role', header: 'Role' },
+      { key: 'dept', header: 'Department' },
+      { key: 'category', header: 'Issue Category' },
+      { key: 'query', header: 'Query Description' },
+      { key: 'submitted', header: 'Submitted Date & Time' },
+      { key: 'status', header: 'Current Status' },
+      { key: 'remarks', header: 'Admin Response & Remarks' },
+      { key: 'resolved', header: 'Resolution Date & Time' },
+    ];
+    const rows = filtered.map((t) => ({
+      ticket_id: t.ticket_no,
+      requester: t.requester_name,
+      ident: t.requester_identifier || '-',
+      role: t.requester_role,
+      dept: 'Information Technology',
+      category: t.category,
+      query: `${t.subject}: ${t.description}`,
+      submitted: formatDateTimeIST(t.created_at),
+      status: t.status,
+      remarks: t.resolution_notes || '-',
+      resolved: ['resolved', 'closed'].includes(t.status) ? formatDateTimeIST(t.updated_at) : '-',
+    }));
+    const reportingPeriod =
+      rangeFilter === 'custom'
+        ? `${customStart || 'Start'} to ${customEnd || 'Present'}`
+        : rangeFilter === 'all'
+          ? 'All Dates'
+          : rangeFilter.toUpperCase();
+    const opts = {
+      reportTitle: 'Support Management Report',
+      filename: kind === 'excel' ? 'rec_support_management_report.xlsx' : 'rec_support_management_report.pdf',
+      context: {
+        role: 'admin' as const,
+        generatedBy: user.full_name,
+        department: 'Information Technology',
+        reportingPeriod,
+        appliedFilters:
+          [
+            tab !== 'all' ? `Status=${tab}` : null,
+            roleFilter !== 'all' ? `Role=${roleFilter}` : null,
+            categoryFilter !== 'all' ? `Category=${categoryFilter}` : null,
+          ]
+            .filter(Boolean)
+            .join(', ') || 'None',
+        totalRecords: rows.length,
+        summaryMetrics: [
+          { label: 'Total Tickets', value: stats.total },
+          { label: 'Pending', value: stats.pending },
+          { label: 'Resolved', value: stats.resolved },
+          { label: 'Matching Export', value: rows.length },
+        ],
+      },
+      columns,
+      rows,
+    };
+    if (kind === 'excel') {
+      await exportUnifiedReportExcel(opts);
+    } else {
+      await exportUnifiedReportPdf(opts);
+    }
+  };
+
   return (
     <AppShell title="Support Management" hideAutoHeader>
       <div className="space-y-5">
@@ -212,30 +330,38 @@ export function AdminSupportPage() {
           roleLabel="Admin Support Centre"
           icon={LifeBuoy}
           actions={
-            <Button
-              type="button"
-              variant="outline"
-              className="bg-white/10 text-white border-[#E9B949]/50 hover:bg-white/20"
-              onClick={() =>
-                exportRecordsToCsv(
-                  'rec_support_tickets',
-                  filtered.map((t) => ({
-                    TicketNo: t.ticket_no,
-                    Requester: t.requester_name,
-                    Role: t.requester_role,
-                    ID: t.requester_identifier ?? '',
-                    Category: t.category,
-                    Priority: t.priority,
-                    Status: t.status,
-                    Subject: t.subject,
-                    CreatedAt: formatDateTimeIST(t.created_at),
-                  })),
-                )
-              }
-            >
-              <Download className="h-4 w-4" />
-              Export CSV
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="bg-white/10 text-white border-[#E9B949]/50 hover:bg-white/20"
+                onClick={() => void handleExport('pdf')}
+              >
+                <FileText className="h-4 w-4" />
+                Export PDF
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="bg-white/10 text-white border-[#E9B949]/50 hover:bg-white/20"
+                onClick={() => void handleExport('excel')}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Export Excel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="bg-white/10 text-white border-[#E9B949]/50 hover:bg-white/20"
+                onClick={() => void handleExport('csv')}
+              >
+                <Download className="h-4 w-4" />
+                Export CSV
+              </Button>
+            </div>
           }
         />
 
@@ -264,7 +390,7 @@ export function AdminSupportPage() {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -272,6 +398,7 @@ export function AdminSupportPage() {
               className="sm:col-span-2"
             />
             <select
+              aria-label="Role Filter"
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value)}
               className="rounded-xl border border-border bg-white px-3 py-2 text-sm"
@@ -285,6 +412,51 @@ export function AdminSupportPage() {
               <option value="hod">HOD</option>
               <option value="event_head">Event Head</option>
             </select>
+            <select
+              aria-label="Category Filter"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="rounded-xl border border-border bg-white px-3 py-2 text-sm"
+            >
+              <option value="all">All Categories</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(['all', 'daily', 'weekly', 'monthly', 'custom'] as const).map((rf) => (
+              <button
+                key={rf}
+                type="button"
+                onClick={() => setRangeFilter(rf)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-bold border ${
+                  rangeFilter === rf
+                    ? 'bg-primary-container text-white border-primary-container'
+                    : 'bg-white text-text-muted border-border-subtle'
+                }`}
+              >
+                {rf === 'all' ? 'All Time' : rf.toUpperCase()}
+              </button>
+            ))}
+            {rangeFilter === 'custom' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="date"
+                  aria-label="Custom Start Date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="h-8 w-auto text-xs"
+                />
+                <Input
+                  type="date"
+                  aria-label="Custom End Date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="h-8 w-auto text-xs"
+                />
+              </div>
+            )}
           </div>
         </div>
 

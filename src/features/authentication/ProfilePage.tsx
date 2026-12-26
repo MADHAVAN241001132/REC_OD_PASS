@@ -563,10 +563,10 @@ export function ProfilePage() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 {[
+                  { roleTitle: 'HOD', fallbackName: studentAcademicQuery.data.authorities.hod, details: studentAcademicQuery.data.authorities.hodDetails },
+                  { roleTitle: 'AHOD', fallbackName: studentAcademicQuery.data.authorities.ahod, details: studentAcademicQuery.data.authorities.ahodDetails },
                   { roleTitle: 'Class Incharge', fallbackName: studentAcademicQuery.data.authorities.ci, details: studentAcademicQuery.data.authorities.ciDetails },
                   { roleTitle: 'Mentor', fallbackName: studentAcademicQuery.data.authorities.mentor, details: studentAcademicQuery.data.authorities.mentorDetails },
-                  { roleTitle: 'AHOD', fallbackName: studentAcademicQuery.data.authorities.ahod, details: studentAcademicQuery.data.authorities.ahodDetails },
-                  { roleTitle: 'HOD', fallbackName: studentAcademicQuery.data.authorities.hod, details: studentAcademicQuery.data.authorities.hodDetails },
                 ].map((auth) => {
                   const displayName = auth.details?.name || auth.fallbackName || 'Unassigned';
                   return (

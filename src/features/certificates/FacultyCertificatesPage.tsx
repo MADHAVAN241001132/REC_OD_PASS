@@ -71,7 +71,7 @@ export function FacultyCertificatesPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const isEventHead = Boolean(
-    user?.roles.some((r) => ['event_head', 'admin', 'hod', 'ahod'].includes(r.role)),
+    user?.roles.some((r) => ['event_head', 'admin'].includes(r.role)),
   );
 
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);

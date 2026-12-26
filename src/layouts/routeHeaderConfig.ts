@@ -205,6 +205,11 @@ const EXACT_ROUTE_HEADERS: Record<string, Omit<RouteHeaderMeta, 'roleLabel'>> = 
     description: 'Search enrolled students in your teaching groups and review approved OD attendance.',
     icon: Users,
   },
+  '/faculty/enrolled-students': {
+    title: 'Enrolled Students by Group & Batch',
+    description: 'Inspect your assigned theory groups and laboratory batches with attendance-ordered student lists and exports.',
+    icon: Users,
+  },
   '/faculty/verify': {
     title: 'Verify Digital OD Pass',
     description: 'Scan or enter an OD Pass ID / QR token to verify live institutional authenticity.',

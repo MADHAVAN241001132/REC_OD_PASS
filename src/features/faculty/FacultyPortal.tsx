@@ -107,12 +107,24 @@ export function FacultyDashboard() {
   const uniqueStudentsOnOdToday = new Set(todayApprovedOds.map((o) => o.student_id)).size;
 
   // Accurate per-period unique student count from HOD-approved, non-revoked timetable overlap
-  const countStudentsForPeriod = (periodId: string) =>
-    new Set(
+  const countStudentsForPeriod = (period: {
+    id: string;
+    merged_period_ids?: string[];
+    start_time: string;
+    end_time: string;
+  }) => {
+    const ids = period.merged_period_ids ?? [period.id];
+    return new Set(
       todayApprovedOds
-        .filter((o) => o.class_timetable_id === periodId)
+        .filter(
+          (o) =>
+            ids.includes(o.class_timetable_id) &&
+            toMinutes(o.od_start_time) < toMinutes(period.end_time) &&
+            toMinutes(o.od_end_time) > toMinutes(period.start_time),
+        )
         .map((o) => o.student_id),
     ).size;
+  };
 
   return (
     <AppShell title="Faculty Dashboard" hideAutoHeader>
@@ -229,7 +241,7 @@ export function FacultyDashboard() {
                 const isCur =
                   nowMinutes >= toMinutes(period.start_time) &&
                   nowMinutes <= toMinutes(period.end_time);
-                const odCnt = countStudentsForPeriod(period.id);
+                const odCnt = countStudentsForPeriod(period);
                 return (
                   <TimetablePeriodCard
                     key={period.id}
@@ -266,6 +278,9 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
   const nowMinutes = toMinutes(timeStr);
   const [selectedPeriod, setSelectedPeriod] = useState<{
     id: string;
+    merged_period_ids?: string[];
+    start_time: string;
+    end_time: string;
     period_number: number;
     class_id: string;
     subject_code?: string;
@@ -310,9 +325,16 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
 
   const selectedPeriodApprovedOds = useMemo(() => {
     if (!selectedPeriod) return [];
+    const ids = selectedPeriod.merged_period_ids ?? [selectedPeriod.id];
     const seen = new Set<string>();
     return todayApprovedOds.filter((o) => {
-      if (o.class_timetable_id !== selectedPeriod.id) return false;
+      if (!ids.includes(o.class_timetable_id)) return false;
+      if (
+        toMinutes(o.od_start_time) >= toMinutes(selectedPeriod.end_time) ||
+        toMinutes(o.od_end_time) <= toMinutes(selectedPeriod.start_time)
+      ) {
+        return false;
+      }
       if (seen.has(o.student_id)) return false;
       seen.add(o.student_id);
       return true;
@@ -356,9 +378,15 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
                 const isCur =
                   nowMinutes >= toMinutes(period.start_time) &&
                   nowMinutes <= toMinutes(period.end_time);
+                const ids = period.merged_period_ids ?? [period.id];
                 const odCnt = new Set(
                   todayApprovedOds
-                    .filter((o) => o.class_timetable_id === period.id)
+                    .filter(
+                      (o) =>
+                        ids.includes(o.class_timetable_id) &&
+                        toMinutes(o.od_start_time) < toMinutes(period.end_time) &&
+                        toMinutes(o.od_end_time) > toMinutes(period.start_time),
+                    )
                     .map((o) => o.student_id),
                 ).size;
                 return (
@@ -370,6 +398,9 @@ export function FacultyTimetablePage({ mode }: { mode: 'today' | 'weekly' }) {
                     onViewOdList={() =>
                       setSelectedPeriod({
                         id: period.id,
+                        merged_period_ids: period.merged_period_ids,
+                        start_time: period.start_time,
+                        end_time: period.end_time,
                         period_number: period.period_number,
                         class_id: period.class_id,
                         subject_code: period.subject_code,
