@@ -148,6 +148,7 @@ export function StudentCertificatesPage() {
         .from('user_roles')
         .select('user_id, profiles:user_id(full_name)')
         .eq('role', 'event_head')
+        .eq('is_active', true)
         .limit(1)
         .maybeSingle();
       return data as { user_id: string; profiles?: { full_name?: string } } | null;

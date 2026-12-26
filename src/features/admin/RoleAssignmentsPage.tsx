@@ -178,6 +178,8 @@ export function RoleAssignmentsPage() {
       setFeedback('Staff role assignment updated.');
       toast.success('Staff role assignment updated.');
       void queryClient.invalidateQueries({ queryKey: ['admin-staff-role-matrix'] });
+      void queryClient.invalidateQueries({ queryKey: ['profile-student-academic'] });
+      void queryClient.invalidateQueries({ queryKey: ['default-event-head'] });
     },
     onError: (err) => {
       const msg = extractErrorMessage(err, 'Unable to update staff role assignment.');
