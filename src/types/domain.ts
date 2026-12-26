@@ -193,6 +193,11 @@ export interface TimetablePeriod {
   faculty_name?: string | null;
   student_group: string;
   room_code?: string | null;
+  session_type?: string | null;
+  teaching_group?: string | null;
+  schedule_key?: string | null;
+  schedule_keys?: string[];
+  merged_period_ids?: string[];
 }
 
 export interface OdAttachment {

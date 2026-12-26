@@ -156,6 +156,11 @@ export async function fetchTimetablePeriods(filters: {
           faculty_name: row.faculty_name ? String(row.faculty_name) : null,
           student_group: String(row.student_group || 'ALL'),
           room_code: row.room_code ? String(row.room_code) : null,
+          session_type: row.session_type ? String(row.session_type) : null,
+          teaching_group: row.teaching_group ? String(row.teaching_group) : null,
+          schedule_key: row.allocation_id ? String(row.allocation_id) : null,
+          schedule_keys: row.allocation_id ? [String(row.allocation_id)] : [],
+          merged_period_ids: [String(row.id)],
         }));
     }
   }
@@ -165,7 +170,7 @@ export async function fetchTimetablePeriods(filters: {
     .select('*')
     .eq('version_status', 'published')
     .order('day_of_week', { ascending: true })
-    .order('period_number', { ascending: true });
+    .order('start_time', { ascending: true });
 
   if (filters.classId) q = q.eq('class_id', filters.classId);
   if (filters.facultyId) q = q.eq('faculty_id', filters.facultyId);
@@ -173,7 +178,7 @@ export async function fetchTimetablePeriods(filters: {
 
   const { data, error } = await q;
   if (error) throw error;
-  return (data ?? []).map((row) => ({
+  const rawPeriods: TimetablePeriod[] = (data ?? []).map((row) => ({
     id: String(row.class_timetable_id),
     timetable_version_id: String(row.timetable_version_id),
     department_id: String(row.department_id),
@@ -182,7 +187,7 @@ export async function fetchTimetablePeriods(filters: {
     semester_id: String(row.semester_id),
     year_of_study: Number(row.year_of_study),
     section: row.section ? String(row.section) : undefined,
-    class_id: String(row.class_id),
+    class_id: row.class_id ? String(row.class_id) : '',
     class_name: row.class_name ? String(row.class_name) : undefined,
     day_of_week: Number(row.day_of_week),
     period_number: Number(row.period_number),
@@ -195,7 +200,57 @@ export async function fetchTimetablePeriods(filters: {
     faculty_name: row.faculty_name ? String(row.faculty_name) : null,
     student_group: String(row.student_group || 'ALL'),
     room_code: row.room_code ? String(row.room_code) : null,
+    session_type: row.session_type ? String(row.session_type) : null,
+    teaching_group: row.teaching_group ? String(row.teaching_group) : null,
+    schedule_key: row.schedule_key ? String(row.schedule_key) : null,
+    schedule_keys: row.schedule_key ? [String(row.schedule_key)] : [],
+    merged_period_ids: [String(row.class_timetable_id)],
   }));
+
+  if (!filters.facultyId) return rawPeriods;
+
+  // Combine shared faculty timetable slots (e.g. IT36 Schedule A + B) without duplicating students
+  const combined = new Map<string, TimetablePeriod>();
+  for (const p of rawPeriods) {
+    const slotKey = `${p.day_of_week}::${p.start_time}::${p.end_time}::${p.subject_id}`;
+    const existing = combined.get(slotKey);
+    if (!existing) {
+      combined.set(slotKey, { ...p });
+    } else {
+      const keys = new Set([...(existing.schedule_keys ?? []), ...(p.schedule_keys ?? [])]);
+      const ids = new Set([...(existing.merged_period_ids ?? [existing.id]), ...(p.merged_period_ids ?? [p.id])]);
+      existing.schedule_keys = Array.from(keys);
+      existing.merged_period_ids = Array.from(ids);
+      if (p.teaching_group && existing.teaching_group && !existing.teaching_group.includes(p.teaching_group)) {
+        existing.teaching_group = `${existing.teaching_group}, ${p.teaching_group}`;
+      }
+    }
+  }
+  return Array.from(combined.values());
+}
+
+export interface TimetableSessionStudent {
+  student_id: string;
+  register_number: string;
+  roll_no: string;
+  full_name: string;
+  section: string | null;
+  class_name: string | null;
+  student_group: string;
+  schedule_key: string;
+}
+
+export async function fetchTimetableSessionStudents(
+  scheduleKeys: string[],
+  studentGroup = 'ALL',
+): Promise<TimetableSessionStudent[]> {
+  if (!scheduleKeys.length) return [];
+  const { data, error } = await supabase.rpc('get_timetable_session_students', {
+    p_schedule_keys: scheduleKeys,
+    p_student_group: studentGroup || 'ALL',
+  });
+  if (error) throw error;
+  return (data ?? []) as TimetableSessionStudent[];
 }
 
 // ── OD Records & Passes ──────────────────────────────────────────────────────

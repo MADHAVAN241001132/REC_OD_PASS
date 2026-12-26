@@ -20,7 +20,11 @@ import type {
   OdPass,
   TimetablePeriod,
 } from '@/types/domain';
-import type { FacultyTimetableApprovedOd } from '@/services/passproofService';
+import {
+  fetchTimetableSessionStudents,
+  type FacultyTimetableApprovedOd,
+  type TimetableSessionStudent,
+} from '@/services/passproofService';
 
 interface StaffPeriodStudent {
   id: string;
@@ -96,6 +100,8 @@ export function WeeklyTimetableGrid({
   } | null>(null);
   const [modalSearch, setModalSearch] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
+  const [enrolledStudents, setEnrolledStudents] = useState<TimetableSessionStudent[]>([]);
+  const [loadingEnrolled, setLoadingEnrolled] = useState(false);
 
   const weekDays = useMemo(
     () =>
@@ -125,9 +131,10 @@ export function WeeklyTimetableGrid({
     if (mode === 'faculty') {
       if (facultyApprovedOds) {
         const seen = new Set<string>();
+        const periodIds = period.merged_period_ids ?? [period.id];
         return facultyApprovedOds
           .filter((item) => {
-            if (item.class_timetable_id !== period.id) return false;
+            if (!periodIds.includes(item.class_timetable_id)) return false;
             if (item.od_start_date > dateISO || item.od_end_date < dateISO) return false;
             if (!overlapsInterval(item.od_start_time, item.od_end_time, period.start_time, period.end_time)) {
               return false;
@@ -205,12 +212,27 @@ export function WeeklyTimetableGrid({
 
   const openPeriodDetails = (period: TimetablePeriod, dateISO: string) => {
     setModalSearch('');
+    setEnrolledStudents([]);
     setModalPeriod({
       period,
       dateISO,
       matchingPasses: mode === 'student' ? getStudentMatches(period, dateISO) : [],
       matchingStudents: mode !== 'student' ? getStaffMatches(period, dateISO) : [],
     });
+    if (mode === 'faculty') {
+      const keys = period.schedule_keys?.length
+        ? period.schedule_keys
+        : period.schedule_key
+          ? [period.schedule_key]
+          : [];
+      if (keys.length > 0) {
+        setLoadingEnrolled(true);
+        void fetchTimetableSessionStudents(keys, period.student_group)
+          .then((rows) => setEnrolledStudents(rows))
+          .catch(() => setEnrolledStudents([]))
+          .finally(() => setLoadingEnrolled(false));
+      }
+    }
   };
 
   const selectedDayObj = weekDays.find((d) => d.value === selectedDay) ?? weekDays[0]!;
@@ -722,6 +744,42 @@ export function WeeklyTimetableGrid({
                         )}
                       </div>
                     ))}
+                  </div>
+                )}
+                {mode === 'faculty' && (
+                  <div className="space-y-2 border-t border-border-subtle pt-3">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-text-secondary">
+                      Enrolled Students ({loadingEnrolled ? '...' : enrolledStudents.length})
+                    </p>
+                    {loadingEnrolled ? (
+                      <p className="text-text-muted py-2">Loading enrolled students...</p>
+                    ) : enrolledStudents.length === 0 ? (
+                      <p className="text-text-muted py-2">No enrolled students found for this session.</p>
+                    ) : (
+                      <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                        {enrolledStudents
+                          .filter((st) => {
+                            const q = modalSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              st.full_name.toLowerCase().includes(q) ||
+                              st.roll_no.toLowerCase().includes(q) ||
+                              st.register_number.toLowerCase().includes(q)
+                            );
+                          })
+                          .map((st) => (
+                            <div
+                              key={st.student_id}
+                              className="rounded-lg border border-border-subtle bg-surface-white px-2.5 py-1.5 flex items-center justify-between gap-2"
+                            >
+                              <span className="font-semibold text-text-primary truncate">{st.full_name}</span>
+                              <span className="text-[11px] text-text-muted font-mono shrink-0">
+                                {st.register_number} {st.section ? `• Sec ${st.section}` : ''}
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

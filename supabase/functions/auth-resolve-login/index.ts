@@ -73,9 +73,23 @@ Deno.serve(async (req) => {
       );
     }
 
+    let authEmail = profile.email;
+    if (!authEmail) {
+      const { data: authUserRes } = await admin.auth.admin.getUserById(profile.id);
+      authEmail = authUserRes?.user?.email ?? null;
+    }
+
+    if (!authEmail) {
+      await recordFailedAttempt(admin, rateKey, rl);
+      return new Response(
+        JSON.stringify({ error: 'Invalid credentials.' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
     const anon = getAnonClient();
     const { data: authData, error: authErr } = await anon.auth.signInWithPassword({
-      email: profile.email,
+      email: authEmail,
       password,
     });
 
