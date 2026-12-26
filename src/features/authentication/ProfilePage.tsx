@@ -61,6 +61,10 @@ export function ProfilePage() {
           academic_year_label?: string;
           semester_label?: string;
           semester_number?: number;
+          departments?: { name?: string | null } | null;
+          academic_years?: { label?: string | null } | null;
+          semesters?: { label?: string | null; semester_number?: number | null } | null;
+          classes?: { display_name?: string | null } | null;
         };
         authorities?: {
           ci?: string | null;
@@ -79,18 +83,26 @@ export function ProfilePage() {
         }>;
       };
       if (!d.found || !d.student) return null;
+      const resolvedDept = d.student.departments?.name || d.student.department_name || '-';
+      const resolvedAy = d.student.academic_years?.label || d.student.academic_year_label || '-';
+      const resolvedSemNum = d.student.semesters?.semester_number ?? d.student.semester_number;
+      const resolvedSemLabel = d.student.semesters?.label || d.student.semester_label || '-';
+      const resolvedClass =
+        d.student.classes?.display_name ||
+        d.student.class_name ||
+        `Year ${d.student.year_of_study} - Sec ${d.student.section}`;
       return {
         student: {
           roll_no: d.student.roll_no,
           register_no: d.student.register_no || d.student.roll_no,
           year_of_study: d.student.year_of_study,
           section: d.student.section,
-          class_name: d.student.class_name || `Year ${d.student.year_of_study} - Sec ${d.student.section}`,
-          departments: { name: d.student.department_name ?? '-' },
-          academic_years: { label: d.student.academic_year_label ?? '-' },
+          class_name: resolvedClass,
+          departments: { name: resolvedDept },
+          academic_years: { label: resolvedAy },
           semesters: {
-            label: d.student.semester_label ?? '-',
-            semester_number: d.student.semester_number,
+            label: resolvedSemLabel,
+            semester_number: resolvedSemNum ?? undefined,
           },
         },
         authorities: {
@@ -492,7 +504,7 @@ export function ProfilePage() {
                   <span className="text-[10px] uppercase text-text-muted block">Semester</span>
                   <span className="font-semibold text-text-primary">
                     {studentAcademicQuery.data.student.semesters?.semester_number
-                      ? `Semester ${studentAcademicQuery.data.student.semesters.semester_number}`
+                      ? `Semester ${studentAcademicQuery.data.student.semesters.semester_number} (${studentAcademicQuery.data.student.semesters.semester_number % 2 === 0 ? 'Even' : 'Odd'})`
                       : studentAcademicQuery.data.student.semesters?.label ?? '-'}
                   </span>
                 </div>
