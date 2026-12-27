@@ -735,7 +735,12 @@ export function MyEventsPage() {
             {filteredEvents.map((ev) => (
               <EventCard
                 key={ev.id}
-                event={ev}
+                event={{
+                  ...ev,
+                  organizer: ev.creator_name
+                    ? `Created by: ${ev.creator_name}${ev.creator_designation ? ` (${ev.creator_designation})` : ''}`
+                    : ev.organizer,
+                }}
                 onManage={() => navigate(`${eventsBase}/${ev.id}`)}
                 actions={
                   <div className="grid grid-cols-2 gap-2">

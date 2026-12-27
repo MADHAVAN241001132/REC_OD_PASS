@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { UrgentOdAlertBanner } from '@/components/shared/UrgentOdAlertBanner';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
@@ -126,6 +127,7 @@ export function HodDashboard() {
           variant="dashboard"
           metrics={[{ label: 'Pending Final Approvals', value: pendingFinal.length }]}
         />
+        <UrgentOdAlertBanner role="hod" />
         {odQuery.isLoading ? (
           <CardSkeleton count={4} />
         ) : odQuery.isError ? (

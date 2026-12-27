@@ -53,6 +53,7 @@ import {
 } from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { UrgentOdAlertBanner } from '@/components/shared/UrgentOdAlertBanner';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -157,6 +158,7 @@ export function MentorDashboard() {
           variant="dashboard"
           metrics={[{ label: 'Assigned Mentees', value: menteeIds.size }]}
         />
+        <UrgentOdAlertBanner role="mentor" />
         {(menteesQuery.isError || groupsQuery.isError) && (
           <ErrorStateCard
             message={extractErrorMessage(menteesQuery.error || groupsQuery.error)}

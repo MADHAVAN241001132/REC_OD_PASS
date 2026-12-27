@@ -106,7 +106,7 @@ export async function exportEventRosterExcel(params: {
           : ''
       } • ${formatTime12h(params.event.start_time)} – ${formatTime12h(params.event.end_time)}`,
     ],
-    ['Event Head', params.eventHeadName],
+    ['Created By', params.eventHeadName],
     ['Unique Exported Participants', params.rows.length],
     ['Applied Filters', params.appliedFilters],
     ['Generated At (IST)', formatDateTimeIST(new Date().toISOString())],

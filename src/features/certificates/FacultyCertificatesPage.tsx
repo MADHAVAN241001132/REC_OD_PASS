@@ -310,10 +310,6 @@ export function FacultyCertificatesPage() {
     setPreviewFile({ name, mime, url: data.signedUrl });
   }
 
-  function safePathSegment(val: string): string {
-    return val.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'Item';
-  }
-
   async function handleExport(kind: 'pdf' | 'excel' | 'csv') {
     if (kind === 'csv') {
       exportRecordsToCsv(
@@ -456,17 +452,37 @@ export function FacultyCertificatesPage() {
       const failedDownloads: string[] = [];
       let processed = 0;
 
+      const usedEventFolders = new Map<string, string>();
+      const usedStudentFolders = new Map<string, string>();
+      const cleanSeg = (s: string) =>
+        s
+          .replace(/[<>:"/\\|?*]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60) || 'Item';
+
       for (const c of filteredCerts) {
         processed++;
         setZipProgress(`Packaging ${processed}/${filteredCerts.length}...`);
 
-        const ay = safePathSegment(c.students?.academic_years?.label || '2026-2027');
-        const sem = safePathSegment(c.students?.semesters?.label || 'Semester_6');
-        const evSuffix = c.event_id ? `_${String(c.event_id).slice(0, 6)}` : `_${String(c.id).slice(0, 6)}`;
-        const evFolder = safePathSegment(`${c.event_name}_${c.event_date}${evSuffix}`);
-        const stuFolder = safePathSegment(
-          `${c.students?.register_no || c.students?.roll_no || 'STUDENT'}_${c.students?.full_name || 'Student'}`,
-        );
+        const baseEvKey = `${cleanSeg(c.event_name)} - ${cleanSeg(c.event_date)}`;
+        const evKeyId = String(c.event_id || c.id);
+        let evFolder = baseEvKey;
+        if (usedEventFolders.has(baseEvKey) && usedEventFolders.get(baseEvKey) !== evKeyId) {
+          evFolder = `${baseEvKey} (${evKeyId.slice(0, 6)})`;
+        } else {
+          usedEventFolders.set(baseEvKey, evKeyId);
+        }
+
+        const regOrRoll = cleanSeg(c.students?.register_no || c.students?.roll_no || 'STUDENT');
+        const stuName = cleanSeg(c.students?.full_name || 'Student');
+        const baseStuKey = `${evFolder}/${regOrRoll} - ${stuName}`;
+        let stuFolder = `${regOrRoll} - ${stuName}`;
+        if (usedStudentFolders.has(baseStuKey) && usedStudentFolders.get(baseStuKey) !== String(c.id)) {
+          stuFolder = `${stuFolder} (${String(c.id).slice(0, 6)})`;
+        } else {
+          usedStudentFolders.set(baseStuKey, String(c.id));
+        }
 
         const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
         const relPaths: Record<number, string> = {};
@@ -479,9 +495,10 @@ export function FacultyCertificatesPage() {
             failedDownloads.push(`${c.students?.register_no || c.id} Slot ${f.file_slot}: ${dlErr?.message || 'Download failed'}`);
             continue;
           }
-          const ext = f.file_name.split('.').pop()?.toLowerCase() || 'pdf';
+          const rawExt = f.file_name.split('.').pop()?.toLowerCase() || 'pdf';
+          const ext = ['pdf', 'jpg', 'jpeg', 'png'].includes(rawExt) ? rawExt : 'pdf';
           const fileName = `Certificate_${String(f.file_slot).padStart(2, '0')}.${ext}`;
-          const relPath = `Certificates/${ay}/${sem}/${evFolder}/${stuFolder}/${fileName}`;
+          const relPath = `Certificates/${evFolder}/${stuFolder}/${fileName}`;
           zip.file(relPath, await blob.arrayBuffer());
           relPaths[f.file_slot] = relPath;
         }
@@ -503,10 +520,17 @@ export function FacultyCertificatesPage() {
           c.status,
           c.drive_sync_status,
           sanitizeSpreadsheetCell(c.remarks || '-'),
-          relPaths[1] ? { text: 'Open Certificate 01', hyperlink: relPaths[1] } : '-',
-          relPaths[2] ? { text: 'Open Certificate 02', hyperlink: relPaths[2] } : '-',
-          relPaths[3] ? { text: 'Open Certificate 03', hyperlink: relPaths[3] } : '-',
+          relPaths[1] ? { formula: `HYPERLINK("${relPaths[1].replace(/"/g, '""')}", "Open Certificate 01")` } : '-',
+          relPaths[2] ? { formula: `HYPERLINK("${relPaths[2].replace(/"/g, '""')}", "Open Certificate 02")` } : '-',
+          relPaths[3] ? { formula: `HYPERLINK("${relPaths[3].replace(/"/g, '""')}", "Open Certificate 03")` } : '-',
         ]);
+        for (const colIdx of [17, 18, 19]) {
+          const slot = colIdx - 16;
+          if (relPaths[slot]) {
+            const cell = row.getCell(colIdx);
+            cell.font = { color: { argb: 'FF0563C1' }, underline: true, bold: true };
+          }
+        }
         row.getCell(2).numFmt = '@';
         row.getCell(3).numFmt = '@';
         row.getCell(12).numFmt = '@';
@@ -515,6 +539,31 @@ export function FacultyCertificatesPage() {
       ws.columns.forEach((col) => {
         col.width = 22;
       });
+
+      const instructionsTxt = [
+        'REC PassProof — Post-Event Certificate Report Package',
+        '====================================================',
+        '',
+        'IMPORTANT: Extract this entire ZIP file BEFORE opening Certificate_Report.xlsx.',
+        '',
+        'How to open certificates offline:',
+        '1. Right-click REC_Certificate_Report.zip and select "Extract All..." (Windows) or double-click to unzip (macOS).',
+        '2. Open the extracted folder and launch Certificate_Report.xlsx in Microsoft Excel or LibreOffice Calc.',
+        '3. Click "Enable Editing" if Excel opens in Protected View.',
+        '4. Click any "Open Certificate 01 / 02 / 03" link to open the original PDF/JPG/PNG file from the Certificates/ folder.',
+        '',
+        'Folder Structure:',
+        'REC_Certificate_Report.zip',
+        '├── Certificate_Report.xlsx',
+        '├── Instructions.txt',
+        '└── Certificates/',
+        '    └── <Event Name - Event Date>/',
+        '        └── <Register Number - Student Name>/',
+        '            ├── Certificate_01.pdf',
+        '            ├── Certificate_02.jpg',
+        '            └── Certificate_03.png',
+      ].join('\r\n');
+      zip.file('Instructions.txt', instructionsTxt);
 
       const xlsxBuf = await wb.xlsx.writeBuffer();
       zip.file('Certificate_Report.xlsx', xlsxBuf);

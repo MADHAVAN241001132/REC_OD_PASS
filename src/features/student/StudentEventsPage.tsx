@@ -212,152 +212,158 @@ export function StudentEventsPage() {
                   )}
 
                   <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant="lavender">
-                            {String(e.category || e.event_type || 'Event')}
-                          </Badge>
-                          {Boolean(e.club_name) && <Badge variant="gold">{String(e.club_name)}</Badge>}
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant="lavender">
+                              {String(e.category || e.event_type || 'Event')}
+                            </Badge>
+                            {Boolean(e.club_name) && <Badge variant="gold">{String(e.club_name)}</Badge>}
+                          </div>
+                          <h3 className="mt-1.5 text-base font-extrabold text-primary">
+                            {String(e.event_name)}
+                          </h3>
+                          {Boolean(e.organizer) && (
+                            <p className="text-xs text-text-muted">Organizer: {String(e.organizer)}</p>
+                          )}
                         </div>
                         <h3 className="mt-1.5 text-base font-extrabold text-primary">
                           {String(e.event_name)}
                         </h3>
+                        <p className="text-xs font-semibold text-[#681B91]">
+                          Created by: {String(e.event_head_name || 'Faculty Organizer')}
+                        </p>
                         {Boolean(e.organizer) && (
                           <p className="text-xs text-text-muted">Organizer: {String(e.organizer)}</p>
                         )}
                       </div>
-                      <Badge variant={isOpen ? 'approved' : 'muted'}>
-                        {String(e.status).replace(/_/g, ' ').toUpperCase()}
-                      </Badge>
-                    </div>
 
-                    {Boolean(e.description) && (
-                      <p className="text-xs text-on-surface-variant line-clamp-2">
-                        {String(e.description)}
-                      </p>
-                    )}
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-surface-container-low p-2.5 text-xs">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Calendar className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                        {formatDateReadable(String(e.start_date))}
-                        {e.end_date !== e.start_date ? ` – ${formatDateReadable(String(e.end_date))}` : ''}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                        {formatTime12h(String(e.start_time))} – {formatTime12h(String(e.end_time))}
-                      </span>
-                      {Boolean(e.venue) && (
-                        <span className="inline-flex items-center gap-1.5">
-                          <MapPin className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                          {String(e.venue)}
-                        </span>
-                      )}
-                      <span className="inline-flex items-center gap-1.5">
-                        <Users className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                        {maxCap !== null
-                          ? `Registration Progress: ${activeCount} / ${maxCap}`
-                          : `Registered Students: ${activeCount} (Unlimited Capacity)`}
-                      </span>
-                    </div>
-
-                    <div className="rounded-lg border border-primary/15 bg-[#FBF7FE] p-2.5 space-y-1.5 text-[11px]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-text-secondary">
-                          Total Capacity: <strong>{maxCap !== null ? maxCap : 'Unlimited'}</strong> •{' '}
-                          Registered Students: <strong>{activeCount}</strong>
-                        </span>
-                        <span className="font-bold text-primary">
-                          {maxCap !== null
-                            ? capReached
-                              ? 'Registration Full'
-                              : `Available Slots: ${remainingSlots}`
-                            : 'Open Capacity'}
-                        </span>
-                      </div>
-                      {maxCap !== null && (
-                        <div className="h-1.5 w-full rounded-full bg-primary/15 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#681B91] to-[#E9B949] transition-all duration-300"
-                            style={{ width: `${progressPct}%` }}
-                          />
-                        </div>
-                      )}
-                      {isRegistered && (
-                        <p className="text-[11px] text-primary font-semibold">
-                          Other Registered Students: {otherCount}
+                      {Boolean(e.description) && (
+                        <p className="text-xs text-on-surface-variant line-clamp-2">
+                          {String(e.description)}
                         </p>
                       )}
-                    </div>
 
-                    {Boolean(e.registration_deadline_date) && (
-                      <p className="text-[11px] font-semibold text-[#B78103]">
-                        Registration Deadline: {formatDateReadable(String(e.registration_deadline_date))}{' '}
-                        {e.registration_deadline_time ? formatTime12h(String(e.registration_deadline_time)) : ''}
-                      </p>
-                    )}
-                    {addedByEventHead && (
-                      <div className="rounded-lg border border-[#FFE082] bg-[#FFF8E1] p-2.5 text-[11px] font-semibold text-[#795900] flex items-start gap-2">
-                        <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                        <span>
-                          You have been registered for this event by the Event Head. Your attendance is mandatory.
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-surface-container-low p-2.5 text-xs">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Calendar className="h-3.5 w-3.5 text-primary-container shrink-0" />
+                          {formatDateReadable(String(e.start_date))}
+                          {e.end_date !== e.start_date ? ` – ${formatDateReadable(String(e.end_date))}` : ''}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Clock className="h-3.5 w-3.5 text-primary-container shrink-0" />
+                          {formatTime12h(String(e.start_time))} – {formatTime12h(String(e.end_time))}
+                        </span>
+                        {Boolean(e.venue) && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <MapPin className="h-3.5 w-3.5 text-primary-container shrink-0" />
+                            {String(e.venue)}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1.5">
+                          <Users className="h-3.5 w-3.5 text-primary-container shrink-0" />
+                          {maxCap !== null
+                            ? `Registration Progress: ${activeCount} / ${maxCap}`
+                            : `Registered Students: ${activeCount} (Unlimited Capacity)`}
                         </span>
                       </div>
-                    )}
-                  </div>
 
-                  <div className="pt-2 border-t border-surface-container flex flex-wrap items-center justify-between gap-2">
-                    {Boolean(e.poster_path) && !e.poster_signed_url && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => void handleOpenPoster(String(e.event_name), String(e.poster_path))}
-                      >
-                        <ImageIcon className="mr-1 h-3.5 w-3.5" />
-                        View Poster
-                      </Button>
-                    )}
-                    {isRegistered ? (
-                      <>
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1E7E34]">
-                          <CheckCircle2 className="h-4 w-4" />
-                          You are registered
-                        </span>
-                        {addedByEventHead ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF8E1] px-2.5 py-1 text-[11px] font-semibold text-[#795900]">
-                            <Lock className="h-3 w-3" />
-                            Added by Event Head — withdrawal restricted
+                      <div className="rounded-lg border border-primary/15 bg-[#FBF7FE] p-2.5 space-y-1.5 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-text-secondary">
+                            Total Capacity: <strong>{maxCap !== null ? maxCap : 'Unlimited'}</strong> •{' '}
+                            Registered Students: <strong>{activeCount}</strong>
                           </span>
-                        ) : (
-                          isOpen && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => void handleWithdraw(String(e.id))}
-                            >
-                              Withdraw
-                            </Button>
-                          )
+                          <span className="font-bold text-primary">
+                            {maxCap !== null
+                              ? capReached
+                                ? 'Registration Full'
+                                : `Available Slots: ${remainingSlots}`
+                              : 'Open Capacity'}
+                          </span>
+                        </div>
+                        {maxCap !== null && (
+                          <div className="h-1.5 w-full rounded-full bg-primary/15 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[#681B91] to-[#E9B949] transition-all duration-300"
+                              style={{ width: `${progressPct}%` }}
+                            />
+                          </div>
                         )}
-                      </>
-                    ) : (
-                      <Button
-                        size="sm"
-                        className="flex-1"
-                        disabled={!isOpen || capReached}
-                        onClick={() => void handleRegister(String(e.id))}
-                      >
-                        <Sparkles className="h-4 w-4" />
-                        {capReached
-                          ? 'Registration Full'
-                          : isOpen
-                            ? 'Register for Event'
-                            : 'Registration Closed'}
-                      </Button>
-                    )}
-                  </div>
+                        {isRegistered && (
+                          <p className="text-[11px] text-primary font-semibold">
+                            Other Registered Students: {otherCount}
+                          </p>
+                        )}
+                      </div>
+
+                      {Boolean(e.registration_deadline_date) && (
+                        <p className="text-[11px] font-semibold text-[#B78103]">
+                          Registration Deadline: {formatDateReadable(String(e.registration_deadline_date))}{' '}
+                          {e.registration_deadline_time ? formatTime12h(String(e.registration_deadline_time)) : ''}
+                        </p>
+                      )}
+                      {addedByEventHead && (
+                        <div className="rounded-lg border border-[#FFE082] bg-[#FFF8E1] p-2.5 text-[11px] font-semibold text-[#795900] flex items-start gap-2">
+                          <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            You have been registered for this event by the Event Head. Your attendance is mandatory.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2 border-t border-surface-container flex flex-wrap items-center justify-between gap-2">
+                      {Boolean(e.poster_path) && !e.poster_signed_url && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void handleOpenPoster(String(e.event_name), String(e.poster_path))}
+                        >
+                          <ImageIcon className="mr-1 h-3.5 w-3.5" />
+                          View Poster
+                        </Button>
+                      )}
+                      {isRegistered ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1E7E34]">
+                            <CheckCircle2 className="h-4 w-4" />
+                            You are registered
+                          </span>
+                          {addedByEventHead ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF8E1] px-2.5 py-1 text-[11px] font-semibold text-[#795900]">
+                              <Lock className="h-3 w-3" />
+                              Added by Event Head — withdrawal restricted
+                            </span>
+                          ) : (
+                            isOpen && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void handleWithdraw(String(e.id))}
+                              >
+                                Withdraw
+                              </Button>
+                            )
+                          )}
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          className="flex-1"
+                          disabled={!isOpen || capReached}
+                          onClick={() => void handleRegister(String(e.id))}
+                        >
+                          <Sparkles className="h-4 w-4" />
+                          {capReached
+                            ? 'Registration Full'
+                            : isOpen
+                              ? 'Register for Event'
+                              : 'Registration Closed'}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

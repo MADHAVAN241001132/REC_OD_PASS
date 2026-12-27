@@ -4,6 +4,7 @@ import { Toaster } from 'sonner';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { RealtimeSyncProvider } from '@/contexts/RealtimeSyncContext';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
+import { PdfExportStudioModal } from '@/components/shared/PdfExportStudioModal';
 
 import { LoginPage } from '@/features/authentication/LoginPage';
 import { RoleSelectionPage } from '@/features/authentication/RoleSelectionPage';
@@ -331,6 +332,7 @@ export function App() {
           </Routes>
         </BrowserRouter>
         <Toaster position="top-right" richColors closeButton />
+        <PdfExportStudioModal />
           </MaintenanceGate>
         </RealtimeSyncProvider>
       </AuthProvider>

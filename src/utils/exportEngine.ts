@@ -44,6 +44,21 @@ export interface UnifiedExportOptions {
   context: RoleReportHeaderContext;
   columns: UnifiedExportColumn[];
   rows: Array<Record<string, unknown>>;
+  orientation?: 'portrait' | 'landscape';
+  paperSize?: 'a4' | 'a3';
+  skipStudio?: boolean;
+}
+
+type PdfStudioListener = (opts: UnifiedExportOptions) => void;
+let pdfStudioListener: PdfStudioListener | null = null;
+
+export function registerPdfStudioListener(listener: PdfStudioListener | null): () => void {
+  pdfStudioListener = listener;
+  return () => {
+    if (pdfStudioListener === listener) {
+      pdfStudioListener = null;
+    }
+  };
 }
 
 const REC_LOGO_ASPECT = 198 / 82;
@@ -151,9 +166,12 @@ function buildRoleMetaPairs(ctx: RoleReportHeaderContext): Array<[string, string
   return pairs;
 }
 
-export async function exportUnifiedReportPdf(opts: UnifiedExportOptions): Promise<void> {
-  const orientation = opts.columns.length > 7 ? 'landscape' : 'portrait';
-  const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
+export async function buildUnifiedReportPdfBlob(
+  opts: UnifiedExportOptions,
+): Promise<{ blob: Blob; filename: string }> {
+  const orientation = opts.orientation ?? 'portrait';
+  const paperSize = opts.paperSize ?? 'a4';
+  const doc = new jsPDF({ orientation, unit: 'mm', format: paperSize });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 12;
@@ -269,7 +287,24 @@ export async function exportUnifiedReportPdf(opts: UnifiedExportOptions): Promis
   });
 
   const safeName = opts.filename.endsWith('.pdf') ? opts.filename : `${opts.filename}.pdf`;
-  doc.save(safeName);
+  const blob = doc.output('blob');
+  return { blob, filename: safeName };
+}
+
+export async function exportUnifiedReportPdf(opts: UnifiedExportOptions): Promise<void> {
+  if (!opts.skipStudio && pdfStudioListener) {
+    pdfStudioListener(opts);
+    return;
+  }
+  const { blob, filename } = await buildUnifiedReportPdfBlob(opts);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function exportUnifiedReportExcel(opts: UnifiedExportOptions): Promise<void> {

@@ -115,7 +115,7 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
     queryFn: async () => {
       const { data } = await supabase
         .from('events')
-        .select('id, category, event_type, poster_path, profiles!events_event_head_id_fkey(full_name), event_participants(student_id, registration_status)');
+        .select('id, category, event_type, poster_path, creator_name, creator_designation, profiles!events_event_head_id_fkey(full_name), event_participants(student_id, registration_status)');
       const rows = (data ?? []) as Array<Record<string, unknown>>;
       const entries = await Promise.all(
         rows.map(async (ev) => {
@@ -129,11 +129,13 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
           }
           const parts = (ev.event_participants as Array<{ student_id: string; registration_status: string }> | null) ?? [];
           const uniqueActive = new Set(parts.filter((p) => p.registration_status === 'registered').map((p) => p.student_id));
+          const creatorFullName = String(ev.creator_name || '').trim() || (ev.profiles as { full_name?: string } | null)?.full_name || 'Organizing Faculty';
+          const creatorDesig = String(ev.creator_designation || '').trim();
           return [
             String(ev.id),
             {
               category: String(ev.category || ev.event_type || 'Event'),
-              eventHeadName: (ev.profiles as { full_name?: string } | null)?.full_name || 'Event Head',
+              eventHeadName: creatorDesig ? `${creatorFullName} (${creatorDesig})` : creatorFullName,
               posterUrl,
               totalRegistered: uniqueActive.size,
             },
@@ -351,7 +353,7 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
                           <Badge variant="gold">{g.items.length} Eligible</Badge>
                         </div>
                         <p className="text-xs text-text-muted">
-                          Event Head: <strong className="text-text-primary">{g.eventHeadName}</strong>
+                          Created by: <strong className="text-text-primary">{g.eventHeadName}</strong>
                           {g.totalRegistered > 0 ? ` • Registered: ${g.totalRegistered} • Submitted: ${g.items.length}` : ''}
                         </p>
                         <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">

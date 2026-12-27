@@ -49,6 +49,7 @@ import {
 } from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { UrgentOdAlertBanner } from '@/components/shared/UrgentOdAlertBanner';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -84,6 +85,7 @@ export function AhodDashboard() {
           variant="dashboard"
           metrics={[{ label: 'Awaiting Review', value: pending.length }]}
         />
+        <UrgentOdAlertBanner role="ahod" />
         <ResponsiveCardGrid variant="metrics">
           <StatCard label="Pending AHOD Review" value={pending.length} icon={CheckSquare} accentTone="gold" />
           <StatCard label="Advance Queue" value={pending.filter((o) => o.application_category !== 'retrospective').length} icon={ShieldCheck} />

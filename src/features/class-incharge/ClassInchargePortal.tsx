@@ -48,6 +48,7 @@ import {
 } from '@/components/shared/AdvancedFilters';
 import { BulkApprovalBar } from '@/components/shared/BulkApprovalBar';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { UrgentOdAlertBanner } from '@/components/shared/UrgentOdAlertBanner';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { RevokeOdDialog } from '@/components/shared/RevokeOdDialog';
 import { useProofReviewAndBulk } from '@/hooks/useProofReviewAndBulk';
@@ -123,6 +124,7 @@ export function ClassInchargeDashboard() {
           variant="dashboard"
           metrics={[{ label: 'Pending Approvals', value: pendingQueue.length }]}
         />
+        <UrgentOdAlertBanner role="class_incharge" />
         {cls && (
           <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3">
             <div>
