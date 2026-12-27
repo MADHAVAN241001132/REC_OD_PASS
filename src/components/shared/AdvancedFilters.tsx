@@ -21,6 +21,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { REC_DEPARTMENTS } from '@/lib/constants';
 import { getISTParts } from '@/lib/utils';
+import { compareOdByDatePriority, getOdPriorityMeta } from '@/utils/odPriority';
 import type { OdApplication, OdStatus } from '@/types/domain';
 
 export interface FilterState {
@@ -39,7 +40,8 @@ export interface FilterState {
   eventCategory?: string;
   clubName?: string;
   proofStatus?: '' | 'reviewed' | 'unreviewed';
-  sortBy?: 'newest' | 'oldest' | 'student_az' | 'date_asc' | 'date_desc';
+  priorityTier?: '' | 'today' | 'tomorrow' | 'upcoming' | 'overdue';
+  sortBy?: 'priority' | 'newest' | 'oldest' | 'student_az' | 'date_asc' | 'date_desc';
 }
 
 export const EMPTY_FILTERS: FilterState = {
@@ -58,6 +60,7 @@ export const EMPTY_FILTERS: FilterState = {
   eventCategory: '',
   clubName: '',
   proofStatus: '',
+  priorityTier: '',
   sortBy: 'newest',
 };
 
@@ -264,6 +267,13 @@ export function applyOdFilters(
       if (filters.proofStatus === 'reviewed' && !isRev) return false;
       if (filters.proofStatus === 'unreviewed' && isRev) return false;
     }
+    if (filters.priorityTier) {
+      const meta = getOdPriorityMeta(r.start_date, r.end_date);
+      if (filters.priorityTier === 'today' && meta.tier !== 'today') return false;
+      if (filters.priorityTier === 'tomorrow' && meta.tier !== 'tomorrow') return false;
+      if (filters.priorityTier === 'upcoming' && meta.tier !== 'high' && meta.tier !== 'upcoming') return false;
+      if (filters.priorityTier === 'overdue' && meta.tier !== 'overdue') return false;
+    }
 
     const q = filters.search.trim().toLowerCase();
     if (q) {
@@ -288,6 +298,7 @@ export function applyOdFilters(
 
   const sort = filters.sortBy || 'newest';
   return [...filtered].sort((a, b) => {
+    if (sort === 'priority') return compareOdByDatePriority(a, b);
     if (sort === 'oldest') return a.created_at.localeCompare(b.created_at);
     if (sort === 'student_az') return (a.student_name || '').localeCompare(b.student_name || '');
     if (sort === 'date_asc') return a.start_date.localeCompare(b.start_date);
@@ -490,11 +501,29 @@ export function AdvancedFilters({
                 setDraft((prev) => ({ ...prev, sortBy: sortBy as FilterState['sortBy'] }))
               }
               options={[
-                { value: 'newest', label: 'Newest Submitted First' },
-                { value: 'oldest', label: 'Oldest First' },
-                { value: 'date_desc', label: 'OD Date (Latest First)' },
-                { value: 'date_asc', label: 'OD Date (Earliest First)' },
+                { value: 'priority', label: 'Priority — Default (Today → Tomorrow → Upcoming → Overdue)' },
+                { value: 'date_asc', label: 'OD Date — Earliest' },
+                { value: 'date_desc', label: 'OD Date — Latest' },
+                { value: 'oldest', label: 'Application Date — Oldest' },
+                { value: 'newest', label: 'Application Date — Newest' },
                 { value: 'student_az', label: 'Student Name (A–Z)' },
+              ]}
+            />
+
+            <SearchableSelect
+              label="Schedule Urgency"
+              icon={Calendar}
+              searchable={false}
+              value={draft.priorityTier ?? ''}
+              onChange={(priorityTier) =>
+                setDraft((prev) => ({ ...prev, priorityTier: priorityTier as FilterState['priorityTier'] }))
+              }
+              options={[
+                { value: '', label: 'All Schedules' },
+                { value: 'today', label: 'Today' },
+                { value: 'tomorrow', label: 'Tomorrow' },
+                { value: 'upcoming', label: 'Upcoming' },
+                { value: 'overdue', label: 'Overdue' },
               ]}
             />
           </>

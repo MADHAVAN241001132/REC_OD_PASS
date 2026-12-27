@@ -267,7 +267,7 @@ export function MentorPendingPage() {
   );
   const deptName = menteesQuery.data?.[0]?.department_name;
 
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -589,7 +589,7 @@ export function MentorIndividualHistoryPage() {
   const queryClient = useQueryClient();
   const menteesQuery = useMyMenteeIds(user?.id);
   const mentee = (menteesQuery.data ?? []).find((m) => m.student_id === studentId);
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
   const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
 
   const odsQuery = useQuery({
@@ -709,7 +709,7 @@ export function MentorRecordsPage({
     [menteesQuery.data],
   );
   const deptName = menteesQuery.data?.[0]?.department_name;
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
   const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
 
   const odsQuery = useQuery({
@@ -801,7 +801,7 @@ export function MentorHistoryPage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const [selectedStudentId, setSelectedStudentId] = useState(searchParams.get('student') ?? '');
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
   const menteesQuery = useMyMenteeIds(user?.id);
   const mentees = menteesQuery.data ?? [];
   const menteeIds = useMemo(() => new Set(mentees.map((m) => m.student_id)), [mentees]);

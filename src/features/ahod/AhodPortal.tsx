@@ -148,7 +148,9 @@ export function AhodListPage({
   const ahodDeptName = ahodRole?.department_name ?? undefined;
   const queryClient = useQueryClient();
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'advance' | 'retrospective'>('all');
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>(
+    mode === 'pending' ? { ...EMPTY_FILTERS, sortBy: 'priority' } : EMPTY_FILTERS,
+  );
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);

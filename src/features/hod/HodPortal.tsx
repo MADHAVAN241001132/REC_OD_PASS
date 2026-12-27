@@ -267,7 +267,7 @@ export function HodPendingApprovalsPage() {
   const hodDeptName = hodRole?.department_name ?? undefined;
   const queryClient = useQueryClient();
 
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -513,7 +513,7 @@ export function HodApprovedAndRevokedPage({
   const hodDeptId = hodRole?.department_id ?? null;
   const hodDeptName = hodRole?.department_name ?? undefined;
   const queryClient = useQueryClient();
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
   const [revokePassTarget, setRevokePassTarget] = useState<OdPass | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revoking, setRevoking] = useState(false);

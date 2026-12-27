@@ -23,6 +23,7 @@ import { StatusBadge, PassValidityBadge } from '@/components/shared/StatusBadge'
 import { RECLogo } from '@/components/shared/RECLogo';
 import { ReviewerTimeline } from '@/components/shared/ReviewerTimeline';
 import { computePassValidity } from '@/utils/passValidity';
+import { getOdPriorityMeta } from '@/utils/odPriority';
 import { buildVerificationUrl } from '@/utils/pdfPass';
 import { processTransparentSignature } from '@/utils/signatureImage';
 import { ROLE_LABELS } from '@/lib/constants';
@@ -150,9 +151,22 @@ export function ODApplicationCard({
     od.start_date === od.end_date
       ? formatDateReadable(od.start_date)
       : `${formatDateReadable(od.start_date)} – ${formatDateReadable(od.end_date)}`;
+  const isPendingStage =
+    od.status === 'pending_class_incharge' ||
+    od.status === 'pending_mentor' ||
+    od.status === 'pending_ahod' ||
+    od.status === 'pending_department' ||
+    od.status === 'pending_hod' ||
+    od.status === 'pending_event_head';
+  const priorityMeta = isPendingStage ? getOdPriorityMeta(od.start_date, od.end_date) : null;
 
   return (
-    <div className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3">
+    <div
+      className={cn(
+        'rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3',
+        priorityMeta?.cardBorderClass,
+      )}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -160,6 +174,16 @@ export function ODApplicationCard({
               {od.application_category === 'retrospective' ? 'RETROSPECTIVE OD' : 'ADVANCE OD'}
             </Badge>
             <Badge variant="muted">{od.od_type.toUpperCase()}</Badge>
+            {priorityMeta && (
+              <span
+                className={cn(
+                  'inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-extrabold',
+                  priorityMeta.badgeClass,
+                )}
+              >
+                {priorityMeta.label}
+              </span>
+            )}
             {od.reapply_count > 0 && (
               <Badge variant="gold">Reapply #{od.reapply_count}</Badge>
             )}
@@ -181,7 +205,10 @@ export function ODApplicationCard({
       <div className="grid grid-cols-2 gap-2 rounded-lg bg-surface-container-low p-2.5 text-xs">
         <div className="flex items-center gap-1.5 min-w-0">
           <Calendar className="h-3.5 w-3.5 text-primary-container shrink-0" />
-          <span className="truncate font-medium">{dateText}</span>
+          <span className="truncate font-medium">
+            {dateText}
+            {priorityMeta ? ` • ${priorityMeta.remainingText}` : ''}
+          </span>
         </div>
         <div className="flex items-center gap-1.5 min-w-0">
           <Clock className="h-3.5 w-3.5 text-primary-container shrink-0" />

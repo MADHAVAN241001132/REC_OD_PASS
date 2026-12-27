@@ -39,6 +39,7 @@ import {
   formatTime12h,
   getISTParts,
 } from '@/lib/utils';
+import { getOdPriorityMeta } from '@/utils/odPriority';
 import type { OdApplication } from '@/types/domain';
 
 interface EventBatchGroup {
@@ -197,6 +198,13 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
               (i.roll_no ?? '').toLowerCase().includes(q),
           )
         );
+      })
+      .sort((a, b) => {
+        const pa = getOdPriorityMeta(a.startDate, a.endDate);
+        const pb = getOdPriorityMeta(b.startDate, b.endDate);
+        if (pa.rank !== pb.rank) return pa.rank - pb.rank;
+        if (a.startDate !== b.startDate) return a.startDate.localeCompare(b.startDate);
+        return (a.startTime || '').localeCompare(b.startTime || '');
       });
   }, [odsQuery.data, deptId, role, search]);
 

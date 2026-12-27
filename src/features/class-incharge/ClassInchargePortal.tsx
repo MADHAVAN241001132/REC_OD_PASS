@@ -221,7 +221,7 @@ export function ClassInchargePendingPage() {
     departments?: { name?: string };
   } | null;
 
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
   const [rejectTarget, setRejectTarget] = useState<OdApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -427,7 +427,7 @@ export function ClassInchargeStudentsPage() {
     display_name: string;
     departments?: { name?: string };
   } | null;
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
 
   const studentsQuery = useQuery({
     queryKey: ['ci-class-students', cls?.id],
@@ -510,7 +510,7 @@ export function ClassInchargeRecordsPage({
     id: string;
     departments?: { name?: string };
   } | null;
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
   const [revokeTarget, setRevokeTarget] = useState<OdApplication | null>(null);
 
   const odsQuery = useQuery({
@@ -616,7 +616,7 @@ export function ClassInchargeAnalyticsPage() {
     id: string;
     departments?: { name?: string };
   } | null;
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS, sortBy: 'priority' });
 
   const odsQuery = useQuery({
     queryKey: ['ci-analytics-ods', cls?.id],
