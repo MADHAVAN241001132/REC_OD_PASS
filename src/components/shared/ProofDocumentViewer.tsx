@@ -32,6 +32,7 @@ export function ProofDocumentViewer({
   mimeType,
   url,
   file,
+  data,
   onViewed,
 }: {
   open: boolean;
@@ -40,6 +41,7 @@ export function ProofDocumentViewer({
   mimeType?: string;
   url: string | null;
   file?: File | null;
+  data?: Uint8Array | ArrayBuffer | null;
   onViewed?: () => void;
 }) {
   const [fitMode, setFitMode] = useState<ViewFitMode>('fit-page');
@@ -95,11 +97,11 @@ export function ProofDocumentViewer({
       setFitMode('fit-page');
       setImgNatural(null);
     }
-  }, [open, url, file]);
+  }, [open, url, file, data]);
 
   // Load PDF document via PDF.js
   useEffect(() => {
-    if (!open || !isPdf || (!url && !file)) {
+    if (!open || !isPdf || (!url && !file && !data)) {
       setPdfDoc(null);
       return;
     }
@@ -111,9 +113,19 @@ export function ProofDocumentViewer({
 
     (async () => {
       try {
-        const source = file
-          ? { data: new Uint8Array(await file.arrayBuffer()) }
-          : { url: url! };
+        let source: { data: Uint8Array } | { url: string };
+        if (data) {
+          const raw = data instanceof Uint8Array ? data : new Uint8Array(data);
+          // Copy buffer so PDF.js worker transfer never detaches caller's bytes
+          source = { data: raw.slice() };
+        } else if (file) {
+          source = { data: new Uint8Array(await file.arrayBuffer()) };
+        } else if (url && url.startsWith('blob:')) {
+          const res = await fetch(url);
+          source = { data: new Uint8Array(await res.arrayBuffer()) };
+        } else {
+          source = { url: url! };
+        }
         const task = pdfjsLib.getDocument(source);
         loadedDoc = await task.promise;
         if (cancelled) {
@@ -141,7 +153,7 @@ export function ProofDocumentViewer({
         void loadedDoc.cleanup?.();
       }
     };
-  }, [open, isPdf, url, file]);
+  }, [open, isPdf, url, file, data]);
 
   // Render active PDF page with Fit-to-Page / Fit-to-Width / Actual Size scaling
   useEffect(() => {
@@ -364,17 +376,37 @@ export function ProofDocumentViewer({
             </Button>
           </div>
 
-          {url && (
-            <a
-              href={url}
-              download={fileName}
-              target="_blank"
-              rel="noopener noreferrer"
+          {(url || data) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (data) {
+                  const raw = data instanceof Uint8Array ? data : new Uint8Array(data);
+                  const blob = new Blob([raw.slice().buffer], { type: mimeType || 'application/pdf' });
+                  const dlUrl = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = dlUrl;
+                  a.download = fileName || 'document.pdf';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
+                } else if (url) {
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = fileName;
+                  a.target = '_blank';
+                  a.rel = 'noopener noreferrer';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                }
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#681B91] text-white px-3 py-1.5 text-xs font-bold"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Download</span>
-            </a>
+            </button>
           )}
         </div>
 
@@ -383,7 +415,7 @@ export function ProofDocumentViewer({
           className="relative flex-1 min-h-0 overflow-auto rounded-xl border border-border-subtle bg-surface-container-low p-3"
         >
           <div className="min-h-full min-w-full flex items-center justify-center">
-            {!url && !file ? (
+            {!url && !file && !data ? (
               <p className="text-xs text-text-muted">Loading document preview...</p>
             ) : renderError ? (
               <div className="text-center space-y-2 p-4">

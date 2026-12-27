@@ -166,15 +166,85 @@ function buildRoleMetaPairs(ctx: RoleReportHeaderContext): Array<[string, string
   return pairs;
 }
 
+function estimateColumnWidthMm(
+  col: UnifiedExportColumn,
+  rows: Array<Record<string, unknown>>,
+): number {
+  if (col.width && col.width >= 18) return col.width;
+  const headerLen = col.header.length;
+  let maxCellLen = 0;
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
+    const val = rows[i]![col.key];
+    const str = val === null || val === undefined ? '' : String(val);
+    if (str.length > maxCellLen) maxCellLen = str.length;
+  }
+  const keyLower = `${col.key} ${col.header}`.toLowerCase();
+  const isTiny = /^(s\.?no|sec|section|year|sem)$/.test(col.key.toLowerCase()) || keyLower.includes('s.no');
+  if (isTiny) return 18;
+  const targetChars = Math.min(36, Math.max(headerLen, Math.min(maxCellLen, 26)));
+  return Math.max(22, Math.min(50, Math.round(targetChars * 1.8 + 6)));
+}
+
+function isAnchorColumn(col: UnifiedExportColumn): boolean {
+  const k = `${col.key} ${col.header}`.toLowerCase();
+  return (
+    k.includes('student') ||
+    k.includes('name') ||
+    k.includes('register') ||
+    k.includes('roll') ||
+    k.includes('pass')
+  );
+}
+
+function splitColumnsIntoReadableGroups(
+  columns: UnifiedExportColumn[],
+  widths: Map<string, number>,
+  usableWidth: number,
+): UnifiedExportColumn[][] {
+  const totalWidth = columns.reduce((s, c) => s + (widths.get(c.key) ?? 26), 0);
+  if (totalWidth <= usableWidth) return [columns];
+
+  // Keep up to 2 identifier columns repeated on continuation tables
+  const anchors = columns.filter(isAnchorColumn).slice(0, 2);
+  const anchorIds = new Set(anchors.map((a) => a.key));
+  const anchorWidth = anchors.reduce((s, c) => s + (widths.get(c.key) ?? 26), 0);
+  const rest = columns.filter((c) => !anchorIds.has(c.key));
+
+  // If anchors alone exceed 60% of usable width, cap to 1 anchor
+  const effAnchors = anchorWidth > usableWidth * 0.6 ? anchors.slice(0, 1) : anchors;
+  const effAnchorIds = new Set(effAnchors.map((a) => a.key));
+  const effAnchorWidth = effAnchors.reduce((s, c) => s + (widths.get(c.key) ?? 26), 0);
+  const effRest = anchorWidth > usableWidth * 0.6 ? columns.filter((c) => !effAnchorIds.has(c.key)) : rest;
+
+  const groups: UnifiedExportColumn[][] = [];
+  let current: UnifiedExportColumn[] = [...effAnchors];
+  let currentWidth = effAnchorWidth;
+
+  for (const col of effRest) {
+    const cw = widths.get(col.key) ?? 26;
+    if (current.length > effAnchors.length && currentWidth + cw > usableWidth) {
+      groups.push(current);
+      current = [...effAnchors, col];
+      currentWidth = effAnchorWidth + cw;
+    } else {
+      current.push(col);
+      currentWidth += cw;
+    }
+  }
+  if (current.length > 0) groups.push(current);
+  return groups;
+}
+
 export async function buildUnifiedReportPdfBlob(
   opts: UnifiedExportOptions,
-): Promise<{ blob: Blob; filename: string }> {
+): Promise<{ blob: Blob; bytes: Uint8Array; filename: string }> {
   const orientation = opts.orientation ?? 'portrait';
   const paperSize = opts.paperSize ?? 'a4';
   const doc = new jsPDF({ orientation, unit: 'mm', format: paperSize });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 12;
+  const usableWidth = pageWidth - marginX * 2;
 
   // Clean white institutional header with official REC logo
   doc.setFillColor(255, 255, 255);
@@ -251,44 +321,91 @@ export async function buildUnifiedReportPdfBlob(
     nextY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? nextY) + 4;
   }
 
-  const body =
-    opts.rows.length > 0
-      ? opts.rows.map((r) =>
-          opts.columns.map((c) => {
-            const v = r[c.key];
-            return v === null || v === undefined || v === '' ? '-' : String(v);
-          }),
-        )
-      : [[opts.columns.map((_, idx) => (idx === 0 ? 'No matching records found for selected filters.' : '')).join('')]];
+  const colWidths = new Map<string, number>();
+  for (const col of opts.columns) {
+    colWidths.set(col.key, estimateColumnWidthMm(col, opts.rows));
+  }
+  const colGroups = splitColumnsIntoReadableGroups(opts.columns, colWidths, usableWidth);
 
-  autoTable(doc, {
-    startY: nextY,
-    margin: { left: marginX, right: marginX, bottom: 16 },
-    showHead: 'everyPage',
-    head: [opts.columns.map((c) => c.header)],
-    body,
-    styles: { fontSize: 7.2, cellPadding: 2, overflow: 'linebreak' },
-    headStyles: { fillColor: [104, 27, 145], textColor: 255, fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: [248, 246, 250] },
-    didDrawPage: () => {
-      const pageCount = doc.getNumberOfPages();
-      const current = doc.getCurrentPageInfo().pageNumber;
-      doc.setFontSize(7.5);
-      doc.setTextColor(110, 110, 110);
+  const drawPageFooter = () => {
+    const pageCount = doc.getNumberOfPages();
+    const current = doc.getCurrentPageInfo().pageNumber;
+    doc.setFontSize(7.5);
+    doc.setTextColor(110, 110, 110);
+    doc.text(
+      `REC PassProof • Generated by ${opts.context.generatedBy}`,
+      marginX,
+      pageHeight - 7,
+    );
+    doc.text(`Page ${current} of ${pageCount}`, pageWidth - marginX, pageHeight - 7, {
+      align: 'right',
+    });
+  };
+
+  for (let gIdx = 0; gIdx < colGroups.length; gIdx++) {
+    const groupCols = colGroups[gIdx]!;
+    if (gIdx > 0) {
+      if (nextY > pageHeight - 40) {
+        doc.addPage();
+        nextY = 16;
+      } else {
+        nextY += 5;
+      }
+    }
+
+    if (colGroups.length > 1) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(76, 0, 112);
       doc.text(
-        `REC PassProof • Generated by ${opts.context.generatedBy}`,
+        `Section ${gIdx + 1} of ${colGroups.length} (Continuation)`,
         marginX,
-        pageHeight - 7,
+        nextY,
       );
-      doc.text(`Page ${current} of ${pageCount}`, pageWidth - marginX, pageHeight - 7, {
-        align: 'right',
-      });
-    },
-  });
+      nextY += 3;
+    }
+
+    const groupTotal = groupCols.reduce((s, c) => s + (colWidths.get(c.key) ?? 26), 0);
+    const scale = groupTotal < usableWidth ? usableWidth / groupTotal : 1;
+    const columnStyles: Record<number, { cellWidth: number }> = {};
+    groupCols.forEach((c, idx) => {
+      const baseW = colWidths.get(c.key) ?? 26;
+      columnStyles[idx] = {
+        cellWidth: Math.min(usableWidth, Number((baseW * scale).toFixed(2))),
+      };
+    });
+
+    const body =
+      opts.rows.length > 0
+        ? opts.rows.map((r) =>
+            groupCols.map((c) => {
+              const v = r[c.key];
+              return v === null || v === undefined || v === '' ? '-' : String(v);
+            }),
+          )
+        : [[groupCols.map((_, idx) => (idx === 0 ? 'No matching records found for selected filters.' : '')).join('')]];
+
+    autoTable(doc, {
+      startY: nextY,
+      margin: { left: marginX, right: marginX, bottom: 16 },
+      showHead: 'everyPage',
+      head: [groupCols.map((c) => c.header)],
+      body,
+      columnStyles,
+      styles: { fontSize: 7.8, cellPadding: 2.2, overflow: 'linebreak', valign: 'middle' },
+      headStyles: { fillColor: [104, 27, 145], textColor: 255, fontStyle: 'bold', fontSize: 7.8 },
+      alternateRowStyles: { fillColor: [248, 246, 250] },
+      didDrawPage: drawPageFooter,
+    });
+
+    nextY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? nextY) + 4;
+  }
 
   const safeName = opts.filename.endsWith('.pdf') ? opts.filename : `${opts.filename}.pdf`;
-  const blob = doc.output('blob');
-  return { blob, filename: safeName };
+  const ab = doc.output('arraybuffer');
+  const bytes = new Uint8Array(ab);
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  return { blob, bytes, filename: safeName };
 }
 
 export async function exportUnifiedReportPdf(opts: UnifiedExportOptions): Promise<void> {

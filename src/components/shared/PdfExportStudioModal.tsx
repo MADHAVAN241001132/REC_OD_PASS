@@ -32,7 +32,7 @@ export function PdfExportStudioModal() {
   const [paperSize, setPaperSize] = useState<'a4' | 'a3'>('a4');
   const [selectedKeys, setSelectedKeys] = useState<Record<string, boolean>>({});
   const [building, setBuilding] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewBytes, setPreviewBytes] = useState<Uint8Array | null>(null);
   const [previewFilename, setPreviewFilename] = useState<string>('report.pdf');
   const [previewOpen, setPreviewOpen] = useState(false);
 
@@ -47,18 +47,9 @@ export function PdfExportStudioModal() {
       setPaperSize('a4');
       setSelectedKeys(defaults);
       setPreviewOpen(false);
-      setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
+      setPreviewBytes(null);
     });
   }, []);
-
-  useEffect(() => {
-    return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    };
-  }, [previewUrl]);
 
   const activeColumns = useMemo(
     () => (opts ? opts.columns.filter((c) => selectedKeys[c.key]) : []),
@@ -68,10 +59,7 @@ export function PdfExportStudioModal() {
   const handleClose = () => {
     setOpts(null);
     setPreviewOpen(false);
-    setPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
+    setPreviewBytes(null);
   };
 
   const handleReset = () => {
@@ -123,37 +111,30 @@ export function PdfExportStudioModal() {
   const handlePreview = async () => {
     const res = await generateCurrentPdf();
     if (!res) return;
-    const url = URL.createObjectURL(res.blob);
-    setPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return url;
-    });
+    setPreviewBytes(res.bytes);
     setPreviewFilename(res.filename);
     setPreviewOpen(true);
   };
 
   const handleDownload = async () => {
-    if (previewUrl) {
-      const a = document.createElement('a');
-      a.href = previewUrl;
-      a.download = previewFilename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      toast.success(`Downloaded ${previewFilename}`);
-      return;
+    let bytes = previewBytes;
+    let filename = previewFilename;
+    if (!bytes) {
+      const res = await generateCurrentPdf();
+      if (!res) return;
+      bytes = res.bytes;
+      filename = res.filename;
     }
-    const res = await generateCurrentPdf();
-    if (!res) return;
-    const url = URL.createObjectURL(res.blob);
+    const blob = new Blob([bytes.slice().buffer], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = res.filename;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
-    toast.success(`Downloaded ${res.filename}`);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success(`Downloaded ${filename}`);
   };
 
   if (!opts) return null;
@@ -195,10 +176,7 @@ export function PdfExportStudioModal() {
                         type="button"
                         onClick={() => {
                           setOrientation(o);
-                          setPreviewUrl((prev) => {
-                            if (prev) URL.revokeObjectURL(prev);
-                            return null;
-                          });
+                          setPreviewBytes(null);
                         }}
                         className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
                           orientation === o
@@ -222,10 +200,7 @@ export function PdfExportStudioModal() {
                         type="button"
                         onClick={() => {
                           setPaperSize(sz);
-                          setPreviewUrl((prev) => {
-                            if (prev) URL.revokeObjectURL(prev);
-                            return null;
-                          });
+                          setPreviewBytes(null);
                         }}
                         className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
                           paperSize === sz
@@ -264,6 +239,40 @@ export function PdfExportStudioModal() {
                 </div>
               </div>
 
+              {activeColumns.length > 7 && orientation === 'portrait' && paperSize === 'a4' && (
+                <div className="rounded-lg border border-[#E9B949] bg-[#FFF8E1] p-2.5 text-[11px] text-[#795900] flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong>{activeColumns.length} fields selected:</strong> Landscape or A3 fits more columns per table; A4 Portrait will automatically split wide columns into readable continuation sections.
+                  </span>
+                  <div className="flex gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      onClick={() => {
+                        setOrientation('landscape');
+                        setPreviewBytes(null);
+                      }}
+                    >
+                      Use A4 Landscape
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      onClick={() => {
+                        setPaperSize('a3');
+                        setOrientation('landscape');
+                        setPreviewBytes(null);
+                      }}
+                    >
+                      Use A3 Landscape
+                    </Button>
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {opts.columns.map((col) => {
                   const checked = Boolean(selectedKeys[col.key]);
@@ -281,10 +290,7 @@ export function PdfExportStudioModal() {
                         checked={checked}
                         onChange={(e) => {
                           setSelectedKeys((prev) => ({ ...prev, [col.key]: e.target.checked }));
-                          setPreviewUrl((prev) => {
-                            if (prev) URL.revokeObjectURL(prev);
-                            return null;
-                          });
+                          setPreviewBytes(null);
                         }}
                         className="h-4 w-4 accent-[#681B91]"
                       />
@@ -332,7 +338,7 @@ export function PdfExportStudioModal() {
         </DialogContent>
       </Dialog>
 
-      {/* C. Actual PDF Preview via ProofDocumentViewer (Zoom, Fit to Page, Fullscreen, Page Nav) */}
+      {/* C. Actual PDF Preview via ProofDocumentViewer (direct Uint8Array bytes, zero blob URL issues) */}
       <ProofDocumentViewer
         open={previewOpen}
         onOpenChange={(open) => {
@@ -340,7 +346,8 @@ export function PdfExportStudioModal() {
         }}
         fileName={previewFilename}
         mimeType="application/pdf"
-        url={previewUrl}
+        url={null}
+        data={previewBytes}
       />
     </>
   );
