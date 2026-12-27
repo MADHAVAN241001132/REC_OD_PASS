@@ -40,6 +40,7 @@ import { ApplyOdPage } from '@/features/student/ApplyOdPage';
 import { AppShell } from '@/layouts/AppShell';
 import { StudentEventsPage } from '@/features/student/StudentEventsPage';
 import { StudentCertificatesPage } from '@/features/certificates/StudentCertificatesPage';
+import { CertificateViewerRoute } from '@/features/certificates/CertificateViewerRoute';
 import { FacultyCertificatesPage } from '@/features/certificates/FacultyCertificatesPage';
 import { FacultyEnrolledStudentsPage } from '@/features/faculty/FacultyEnrolledStudentsPage';
 import {
@@ -200,6 +201,7 @@ export function App() {
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/support" element={<HelpSupportPage />} />
+              <Route path="/certificates/view/:submissionId" element={<CertificateViewerRoute />} />
             </Route>
 
             {/* Admin Portal */}

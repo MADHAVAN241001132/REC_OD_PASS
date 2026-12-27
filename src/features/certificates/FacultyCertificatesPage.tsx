@@ -440,14 +440,14 @@ export function FacultyCertificatesPage() {
         'Student Name', 'Register Number', 'Roll Number', 'Section', 'Department',
         'Academic Year', 'Semester', 'Event Name', 'Category', 'Event Date',
         'Organizing Faculty', 'OD Pass ID', 'Submission Date', 'Verification Status',
-        'Drive Sync', 'Remarks', 'Certificate 1', 'Certificate 2', 'Certificate 3',
+        'Drive Sync', 'Remarks', 'Certificate 1', 'Certificate 2', 'Certificate 3', 'Open Online',
       ];
       const headerRow = ws.addRow(headers);
       headerRow.eachCell((cell) => {
         cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF681B91' } };
       });
-      ws.autoFilter = { from: 'A2', to: 'S2' };
+      ws.autoFilter = { from: 'A2', to: 'T2' };
 
       const failedDownloads: string[] = [];
       let processed = 0;
@@ -456,10 +456,11 @@ export function FacultyCertificatesPage() {
       const usedStudentFolders = new Map<string, string>();
       const cleanSeg = (s: string) =>
         s
-          .replace(/[<>:"/\\|?*]/g, ' ')
+          .replace(/[^A-Za-z0-9 _.-]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
-          .slice(0, 60) || 'Item';
+          .replace(/\.+$/, '')
+          .slice(0, 40) || 'Item';
 
       for (const c of filteredCerts) {
         processed++;
@@ -520,13 +521,14 @@ export function FacultyCertificatesPage() {
           c.status,
           c.drive_sync_status,
           sanitizeSpreadsheetCell(c.remarks || '-'),
-          relPaths[1] ? { formula: `HYPERLINK("${relPaths[1].replace(/"/g, '""')}", "Open Certificate 01")` } : '-',
-          relPaths[2] ? { formula: `HYPERLINK("${relPaths[2].replace(/"/g, '""')}", "Open Certificate 02")` } : '-',
-          relPaths[3] ? { formula: `HYPERLINK("${relPaths[3].replace(/"/g, '""')}", "Open Certificate 03")` } : '-',
+          relPaths[1] ? { text: 'Open Certificate 01', hyperlink: encodeURI(relPaths[1]) } : '-',
+          relPaths[2] ? { text: 'Open Certificate 02', hyperlink: encodeURI(relPaths[2]) } : '-',
+          relPaths[3] ? { text: 'Open Certificate 03', hyperlink: encodeURI(relPaths[3]) } : '-',
+          { text: 'Open Online', hyperlink: `https://rec-od-pass.vercel.app/certificates/view/${c.id}` },
         ]);
-        for (const colIdx of [17, 18, 19]) {
+        for (const colIdx of [17, 18, 19, 20]) {
           const slot = colIdx - 16;
-          if (relPaths[slot]) {
+          if (colIdx === 20 || relPaths[slot]) {
             const cell = row.getCell(colIdx);
             cell.font = { color: { argb: 'FF0563C1' }, underline: true, bold: true };
           }

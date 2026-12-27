@@ -16,7 +16,6 @@ import {
   CardSkeleton,
   EmptyStateCard,
   ErrorStateCard,
-  ResponsiveCardGrid,
 } from '@/components/shared/cards';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage, formatDateReadable, formatTime12h } from '@/lib/utils';
@@ -27,6 +26,7 @@ export function StudentEventsPage() {
   const [eventStatusFilter, setEventStatusFilter] = useState('');
   const [eventSort, setEventSort] = useState<'upcoming' | 'newest' | 'name'>('upcoming');
   const [posterModal, setPosterModal] = useState<{ title: string; url: string } | null>(null);
+  const [expandedDesc, setExpandedDesc] = useState<Record<string, boolean>>({});
 
   const eventsQuery = useQuery({
     queryKey: ['student-published-events'],
@@ -169,9 +169,10 @@ export function StudentEventsPage() {
             description="Events published by Event Heads will appear here for registration."
           />
         ) : (
-          <ResponsiveCardGrid variant="detail">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
             {filteredEvents.map((ev) => {
               const e = ev as Record<string, unknown>;
+              const evId = String(e.id);
               const activeCount = Number(e.active_registered_count ?? 0);
               const otherCount = Number(e.other_registered_count ?? 0);
               const maxCap = typeof e.max_capacity === 'number' ? e.max_capacity : null;
@@ -184,96 +185,112 @@ export function StudentEventsPage() {
               const isOpen = e.status === 'published' || e.status === 'registration_open';
               const capReached = maxCap !== null && activeCount >= maxCap;
               const progressPct = maxCap && maxCap > 0 ? Math.min(100, Math.round((activeCount / maxCap) * 100)) : 0;
+              const descText = String(e.description ?? '').trim();
+              const isDescExpanded = Boolean(expandedDesc[evId]);
 
               return (
                 <div
-                  key={String(e.id)}
-                  className="rounded-xl border border-border-subtle bg-surface-white overflow-hidden shadow-rec-card flex flex-col justify-between"
+                  key={evId}
+                  className="h-full rounded-2xl border border-border-subtle bg-surface-white overflow-hidden shadow-rec-card flex flex-col"
                 >
-                  {/* Event Poster Thumbnail */}
+                  {/* 1. Event Poster */}
                   {e.poster_signed_url ? (
                     <button
                       type="button"
                       onClick={() => setPosterModal({ title: String(e.event_name), url: String(e.poster_signed_url) })}
-                      className="group relative w-full bg-[#FBF7FE] border-b border-border-subtle overflow-hidden focus:outline-none"
+                      className="group relative w-full h-44 bg-[#FBF7FE] border-b border-border-subtle overflow-hidden focus:outline-none shrink-0"
                       aria-label={`View full poster for ${String(e.event_name)}`}
                     >
                       <img
                         src={String(e.poster_signed_url)}
                         alt={`${String(e.event_name)} poster`}
-                        className="w-full h-44 object-contain mx-auto transition-transform duration-200 group-hover:scale-[1.02]"
+                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                       />
                       <span className="absolute bottom-2 right-2 rounded-full bg-[#4C0070]/85 px-2.5 py-0.5 text-[10px] font-bold text-white">
                         Tap to zoom
                       </span>
                     </button>
                   ) : (
-                    <div className="h-1.5 bg-gradient-to-r from-[#681B91] via-[#E9B949] to-[#4C0070]" />
+                    <div className="h-2 bg-gradient-to-r from-[#681B91] via-[#E9B949] to-[#4C0070] shrink-0" />
                   )}
 
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge variant="lavender">
-                              {String(e.category || e.event_type || 'Event')}
-                            </Badge>
-                            {Boolean(e.club_name) && <Badge variant="gold">{String(e.club_name)}</Badge>}
-                          </div>
-                          <h3 className="mt-1.5 text-base font-extrabold text-primary">
-                            {String(e.event_name)}
-                          </h3>
-                          {Boolean(e.organizer) && (
-                            <p className="text-xs text-text-muted">Organizer: {String(e.organizer)}</p>
-                          )}
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3 min-w-0">
+                    <div className="space-y-2.5 min-w-0">
+                      {/* 2. Category, Club & Status Badges */}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <Badge variant="lavender">
+                            {String(e.category || e.event_type || 'Event')}
+                          </Badge>
+                          {Boolean(e.club_name) && <Badge variant="gold">{String(e.club_name)}</Badge>}
                         </div>
-                        <h3 className="mt-1.5 text-base font-extrabold text-primary">
+                        <Badge variant={isOpen ? 'approved' : 'muted'} className="shrink-0">
+                          {String(e.status).replace(/_/g, ' ').toUpperCase()}
+                        </Badge>
+                      </div>
+
+                      {/* 3. Event Title, 4. Created by, 5. Organizer */}
+                      <div className="space-y-1 min-w-0">
+                        <h3 className="text-base font-extrabold text-primary leading-snug break-words">
                           {String(e.event_name)}
                         </h3>
-                        <p className="text-xs font-semibold text-[#681B91]">
+                        <p className="text-xs font-semibold text-[#681B91] break-words">
                           Created by: {String(e.event_head_name || 'Faculty Organizer')}
                         </p>
                         {Boolean(e.organizer) && (
-                          <p className="text-xs text-text-muted">Organizer: {String(e.organizer)}</p>
+                          <p className="text-xs text-text-muted break-words">
+                            Organizer: {String(e.organizer)}
+                          </p>
                         )}
                       </div>
 
-                      {Boolean(e.description) && (
-                        <p className="text-xs text-on-surface-variant line-clamp-2">
-                          {String(e.description)}
-                        </p>
+                      {/* 6. Event Description */}
+                      {descText && (
+                        <div className="space-y-1">
+                          <p className={`text-xs text-on-surface-variant leading-relaxed ${isDescExpanded ? '' : 'line-clamp-2'}`}>
+                            {descText}
+                          </p>
+                          {descText.length > 90 && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedDesc((prev) => ({ ...prev, [evId]: !prev[evId] }))}
+                              className="text-[11px] font-bold text-[#681B91] hover:underline"
+                            >
+                              {isDescExpanded ? 'Show less' : 'Read more'}
+                            </button>
+                          )}
+                        </div>
                       )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-surface-container-low p-2.5 text-xs">
-                        <span className="inline-flex items-center gap-1.5">
+                      {/* 7. Event Information */}
+                      <div className="grid grid-cols-1 gap-1.5 rounded-xl bg-surface-container-low p-3 text-xs text-text-primary">
+                        <span className="inline-flex items-center gap-2">
                           <Calendar className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                          {formatDateReadable(String(e.start_date))}
-                          {e.end_date !== e.start_date ? ` – ${formatDateReadable(String(e.end_date))}` : ''}
+                          <span>
+                            {formatDateReadable(String(e.start_date))}
+                            {e.end_date !== e.start_date ? ` – ${formatDateReadable(String(e.end_date))}` : ''}
+                          </span>
                         </span>
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-2">
                           <Clock className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                          {formatTime12h(String(e.start_time))} – {formatTime12h(String(e.end_time))}
+                          <span>
+                            {formatTime12h(String(e.start_time))} – {formatTime12h(String(e.end_time))}
+                          </span>
                         </span>
                         {Boolean(e.venue) && (
-                          <span className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-2">
                             <MapPin className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                            {String(e.venue)}
+                            <span className="break-words">{String(e.venue)}</span>
                           </span>
                         )}
-                        <span className="inline-flex items-center gap-1.5">
-                          <Users className="h-3.5 w-3.5 text-primary-container shrink-0" />
-                          {maxCap !== null
-                            ? `Registration Progress: ${activeCount} / ${maxCap}`
-                            : `Registered Students: ${activeCount} (Unlimited Capacity)`}
-                        </span>
                       </div>
 
-                      <div className="rounded-lg border border-primary/15 bg-[#FBF7FE] p-2.5 space-y-1.5 text-[11px]">
+                      {/* 8. Registration Statistics */}
+                      <div className="rounded-xl border border-primary/15 bg-[#FBF7FE] p-3 space-y-1.5 text-[11px]">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-text-secondary">
-                            Total Capacity: <strong>{maxCap !== null ? maxCap : 'Unlimited'}</strong> •{' '}
-                            Registered Students: <strong>{activeCount}</strong>
+                          <span className="text-text-secondary inline-flex items-center gap-1">
+                            <Users className="h-3.5 w-3.5 text-primary shrink-0" />
+                            Capacity: <strong>{maxCap !== null ? maxCap : 'Unlimited'}</strong> • Registered: <strong>{activeCount}</strong>
                           </span>
                           <span className="font-bold text-primary">
                             {maxCap !== null
@@ -298,6 +315,7 @@ export function StudentEventsPage() {
                         )}
                       </div>
 
+                      {/* 9. Registration Deadline */}
                       {Boolean(e.registration_deadline_date) && (
                         <p className="text-[11px] font-semibold text-[#B78103]">
                           Registration Deadline: {formatDateReadable(String(e.registration_deadline_date))}{' '}
@@ -368,7 +386,7 @@ export function StudentEventsPage() {
                 </div>
               );
             })}
-          </ResponsiveCardGrid>
+          </div>
         )}
 
         <Dialog open={Boolean(posterModal)} onOpenChange={(o) => !o && setPosterModal(null)}>
