@@ -242,7 +242,7 @@ export function PdfExportStudioModal() {
               {activeColumns.length > 7 && orientation === 'portrait' && paperSize === 'a4' && (
                 <div className="rounded-lg border border-[#E9B949] bg-[#FFF8E1] p-2.5 text-[11px] text-[#795900] flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    <strong>{activeColumns.length} fields selected:</strong> Landscape or A3 fits more columns per table; A4 Portrait will automatically split wide columns into readable continuation sections.
+                    <strong>{activeColumns.length} fields selected:</strong> Landscape or A3 provides wider columns and clearer spacing for multi-column tables, or deselect optional fields below.
                   </span>
                   <div className="flex gap-1.5">
                     <Button

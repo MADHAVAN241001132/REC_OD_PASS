@@ -185,56 +185,6 @@ function estimateColumnWidthMm(
   return Math.max(22, Math.min(50, Math.round(targetChars * 1.8 + 6)));
 }
 
-function isAnchorColumn(col: UnifiedExportColumn): boolean {
-  const k = `${col.key} ${col.header}`.toLowerCase();
-  return (
-    k.includes('student') ||
-    k.includes('name') ||
-    k.includes('register') ||
-    k.includes('roll') ||
-    k.includes('pass')
-  );
-}
-
-function splitColumnsIntoReadableGroups(
-  columns: UnifiedExportColumn[],
-  widths: Map<string, number>,
-  usableWidth: number,
-): UnifiedExportColumn[][] {
-  const totalWidth = columns.reduce((s, c) => s + (widths.get(c.key) ?? 26), 0);
-  if (totalWidth <= usableWidth) return [columns];
-
-  // Keep up to 2 identifier columns repeated on continuation tables
-  const anchors = columns.filter(isAnchorColumn).slice(0, 2);
-  const anchorIds = new Set(anchors.map((a) => a.key));
-  const anchorWidth = anchors.reduce((s, c) => s + (widths.get(c.key) ?? 26), 0);
-  const rest = columns.filter((c) => !anchorIds.has(c.key));
-
-  // If anchors alone exceed 60% of usable width, cap to 1 anchor
-  const effAnchors = anchorWidth > usableWidth * 0.6 ? anchors.slice(0, 1) : anchors;
-  const effAnchorIds = new Set(effAnchors.map((a) => a.key));
-  const effAnchorWidth = effAnchors.reduce((s, c) => s + (widths.get(c.key) ?? 26), 0);
-  const effRest = anchorWidth > usableWidth * 0.6 ? columns.filter((c) => !effAnchorIds.has(c.key)) : rest;
-
-  const groups: UnifiedExportColumn[][] = [];
-  let current: UnifiedExportColumn[] = [...effAnchors];
-  let currentWidth = effAnchorWidth;
-
-  for (const col of effRest) {
-    const cw = widths.get(col.key) ?? 26;
-    if (current.length > effAnchors.length && currentWidth + cw > usableWidth) {
-      groups.push(current);
-      current = [...effAnchors, col];
-      currentWidth = effAnchorWidth + cw;
-    } else {
-      current.push(col);
-      currentWidth += cw;
-    }
-  }
-  if (current.length > 0) groups.push(current);
-  return groups;
-}
-
 export async function buildUnifiedReportPdfBlob(
   opts: UnifiedExportOptions,
 ): Promise<{ blob: Blob; bytes: Uint8Array; filename: string }> {
@@ -325,7 +275,6 @@ export async function buildUnifiedReportPdfBlob(
   for (const col of opts.columns) {
     colWidths.set(col.key, estimateColumnWidthMm(col, opts.rows));
   }
-  const colGroups = splitColumnsIntoReadableGroups(opts.columns, colWidths, usableWidth);
 
   const drawPageFooter = () => {
     const pageCount = doc.getNumberOfPages();
@@ -342,64 +291,55 @@ export async function buildUnifiedReportPdfBlob(
     });
   };
 
-  for (let gIdx = 0; gIdx < colGroups.length; gIdx++) {
-    const groupCols = colGroups[gIdx]!;
-    if (gIdx > 0) {
-      if (nextY > pageHeight - 40) {
-        doc.addPage();
-        nextY = 16;
-      } else {
-        nextY += 5;
-      }
-    }
+  // Single continuous table across all selected columns (no artificial section splitting)
+  const rawTotalWidth = opts.columns.reduce((s, c) => s + (colWidths.get(c.key) ?? 24), 0);
+  const scale = rawTotalWidth > 0 ? usableWidth / rawTotalWidth : 1;
+  const columnStyles: Record<number, { cellWidth: number }> = {};
+  opts.columns.forEach((c, idx) => {
+    const baseW = colWidths.get(c.key) ?? 24;
+    columnStyles[idx] = {
+      cellWidth: Math.max(10, Number((baseW * scale).toFixed(2))),
+    };
+  });
 
-    if (colGroups.length > 1) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.5);
-      doc.setTextColor(76, 0, 112);
-      doc.text(
-        `Section ${gIdx + 1} of ${colGroups.length} (Continuation)`,
-        marginX,
-        nextY,
-      );
-      nextY += 3;
-    }
+  const colCount = opts.columns.length;
+  const bodyFontSize = colCount <= 6 ? 7.8 : colCount <= 9 ? 7.1 : 6.4;
+  const headFontSize = colCount <= 6 ? 7.8 : colCount <= 9 ? 7.0 : 6.4;
+  const cellPad = colCount <= 7 ? 2.0 : 1.5;
 
-    const groupTotal = groupCols.reduce((s, c) => s + (colWidths.get(c.key) ?? 26), 0);
-    const scale = groupTotal < usableWidth ? usableWidth / groupTotal : 1;
-    const columnStyles: Record<number, { cellWidth: number }> = {};
-    groupCols.forEach((c, idx) => {
-      const baseW = colWidths.get(c.key) ?? 26;
-      columnStyles[idx] = {
-        cellWidth: Math.min(usableWidth, Number((baseW * scale).toFixed(2))),
-      };
-    });
+  const body =
+    opts.rows.length > 0
+      ? opts.rows.map((r) =>
+          opts.columns.map((c) => {
+            const v = r[c.key];
+            return v === null || v === undefined || v === '' ? '-' : String(v);
+          }),
+        )
+      : [[opts.columns.map((_, idx) => (idx === 0 ? 'No matching records found for selected filters.' : '')).join('')]];
 
-    const body =
-      opts.rows.length > 0
-        ? opts.rows.map((r) =>
-            groupCols.map((c) => {
-              const v = r[c.key];
-              return v === null || v === undefined || v === '' ? '-' : String(v);
-            }),
-          )
-        : [[groupCols.map((_, idx) => (idx === 0 ? 'No matching records found for selected filters.' : '')).join('')]];
-
-    autoTable(doc, {
-      startY: nextY,
-      margin: { left: marginX, right: marginX, bottom: 16 },
-      showHead: 'everyPage',
-      head: [groupCols.map((c) => c.header)],
-      body,
-      columnStyles,
-      styles: { fontSize: 7.8, cellPadding: 2.2, overflow: 'linebreak', valign: 'middle' },
-      headStyles: { fillColor: [104, 27, 145], textColor: 255, fontStyle: 'bold', fontSize: 7.8 },
-      alternateRowStyles: { fillColor: [248, 246, 250] },
-      didDrawPage: drawPageFooter,
-    });
-
-    nextY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? nextY) + 4;
-  }
+  autoTable(doc, {
+    startY: nextY,
+    margin: { left: marginX, right: marginX, bottom: 16 },
+    tableWidth: usableWidth,
+    showHead: 'everyPage',
+    head: [opts.columns.map((c) => c.header)],
+    body,
+    columnStyles,
+    styles: {
+      fontSize: bodyFontSize,
+      cellPadding: cellPad,
+      overflow: 'linebreak',
+      valign: 'middle',
+    },
+    headStyles: {
+      fillColor: [104, 27, 145],
+      textColor: 255,
+      fontStyle: 'bold',
+      fontSize: headFontSize,
+    },
+    alternateRowStyles: { fillColor: [248, 246, 250] },
+    didDrawPage: drawPageFooter,
+  });
 
   const safeName = opts.filename.endsWith('.pdf') ? opts.filename : `${opts.filename}.pdf`;
   const ab = doc.output('arraybuffer');

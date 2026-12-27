@@ -229,6 +229,30 @@ export function ProfilePage() {
     },
   });
 
+  const pushSyncQuery = useQuery({
+    queryKey: ['my-push-subscription-state', user?.id],
+    enabled: Boolean(user?.id && isSupabaseConfigured),
+    queryFn: async () => {
+      const { data: rows } = await supabase
+        .from('push_subscriptions')
+        .select('id, endpoint, is_active')
+        .eq('user_id', user!.id);
+      const activeRows = (rows ?? []).filter((r) => r.is_active);
+      const anyInactive = (rows ?? []).some((r) => !r.is_active);
+      let browserSubEndpoint: string | null = null;
+      if ('serviceWorker' in navigator && 'PushManager' in window) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = await reg?.pushManager.getSubscription();
+        browserSubEndpoint = sub?.endpoint ?? null;
+      }
+      return {
+        activeCount: activeRows.length,
+        hasInactiveOnly: activeRows.length === 0 && anyInactive,
+        browserSubEndpoint,
+      };
+    },
+  });
+
   if (!user) return null;
 
   const handleEnrollPhone = async () => {
@@ -274,59 +298,67 @@ export function ProfilePage() {
     }
   };
 
-  const handleEnableWebPush = async () => {
+  const syncPushSubscription = async (requestPermissionIfNeeded: boolean): Promise<boolean> => {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
       toast.error('Web Push is not supported in this browser. On iPhone, add PassProof to Home Screen first.');
-      return;
+      return false;
     }
 
-    setPushBusy(true);
-    try {
-      let vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim();
-      if (!vapidPublicKey) {
-        const { data: cfg } = await supabase
-          .from('system_settings')
-          .select('value')
-          .eq('key', 'vapid_public_key')
-          .maybeSingle();
-        if (cfg?.value) vapidPublicKey = String(cfg.value).replace(/"/g, '').trim();
-      }
-      if (!vapidPublicKey) {
-        toast.error('VAPID public key is not configured.');
-        return;
-      }
+    let vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim();
+    if (!vapidPublicKey) {
+      const { data: cfg } = await supabase
+        .from('system_settings')
+        .select('value')
+        .eq('key', 'vapid_public_key')
+        .maybeSingle();
+      if (cfg?.value) vapidPublicKey = String(cfg.value).replace(/"/g, '').trim();
+    }
+    if (!vapidPublicKey) {
+      toast.error('VAPID public key is not configured.');
+      return false;
+    }
 
-      const perm = await Notification.requestPermission();
-      setPushStatus(perm);
-      if (perm !== 'granted') {
-        toast.error('Notification permission was not granted.');
-        return;
-      }
+    const perm = requestPermissionIfNeeded ? await Notification.requestPermission() : Notification.permission;
+    setPushStatus(perm);
+    if (perm !== 'granted') {
+      if (requestPermissionIfNeeded) toast.error('Notification permission was not granted.');
+      return false;
+    }
 
-      const reg = await navigator.serviceWorker.ready;
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
       const appServerKey = urlBase64ToUint8Array(vapidPublicKey);
-      const sub = await reg.pushManager.subscribe({
+      sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: appServerKey,
       });
+    }
 
-      const subJson = sub.toJSON();
-      const { error: upErr } = await supabase.from('push_subscriptions').upsert(
-        {
-          user_id: user.id,
-          endpoint: sub.endpoint,
-          p256dh: subJson.keys?.p256dh || '',
-          auth_secret: subJson.keys?.auth || '',
-          user_agent: navigator.userAgent,
-          platform: navigator.platform || 'web',
-          is_active: true,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id,endpoint' },
-      );
-      if (upErr) throw upErr;
+    const subJson = sub.toJSON();
+    const { error: upErr } = await supabase.from('push_subscriptions').upsert(
+      {
+        user_id: user.id,
+        endpoint: sub.endpoint,
+        p256dh: subJson.keys?.p256dh || '',
+        auth_secret: subJson.keys?.auth || '',
+        user_agent: navigator.userAgent,
+        platform: navigator.platform || 'web',
+        is_active: true,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,endpoint' },
+    );
+    if (upErr) throw upErr;
+    await pushSyncQuery.refetch();
+    return true;
+  };
 
-      toast.success('Background push notifications enabled for this device.');
+  const handleEnableWebPush = async () => {
+    setPushBusy(true);
+    try {
+      const ok = await syncPushSubscription(true);
+      if (ok) toast.success('Background push notifications enabled for this device.');
     } catch (err) {
       toast.error(extractErrorMessage(err));
     } finally {
@@ -349,6 +381,11 @@ export function ProfilePage() {
           await sub.unsubscribe();
         }
       }
+      await supabase
+        .from('push_subscriptions')
+        .update({ is_active: false })
+        .eq('user_id', user.id);
+      await pushSyncQuery.refetch();
       toast.success('Push notifications disabled on this device.');
     } catch (err) {
       toast.error(extractErrorMessage(err));
@@ -360,6 +397,10 @@ export function ProfilePage() {
   const handleSendTestPush = async () => {
     setPushBusy(true);
     try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        await syncPushSubscription(false);
+      }
+
       const { data, error } = await supabase.functions.invoke('send-web-push', {
         body: {
           action: 'test',
@@ -370,10 +411,14 @@ export function ProfilePage() {
       });
       if (error) throw error;
       if (data?.sent > 0) {
-        toast.success(`Test push sent to ${data.sent} active device(s).`);
+        toast.success(`Test push accepted by push service for ${data.sent} active device(s).`);
       } else {
-        toast.warning(data?.message || 'No active push subscription found on this device. Enable push first.');
+        toast.warning(
+          data?.message ||
+            'Setup Required: Click Enable / Reconnect Notifications to register this device.',
+        );
       }
+      await pushSyncQuery.refetch();
     } catch (err) {
       toast.error(extractErrorMessage(err));
     } finally {
@@ -942,35 +987,67 @@ export function ProfilePage() {
 
         {/* Background Web Push Card */}
         <div className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <BellRing className="h-4 w-4 text-primary-container" />
-              <h3 className="text-sm font-bold text-text-primary">Background Web Push</h3>
-            </div>
-            <Badge variant={pushStatus === 'granted' ? 'approved' : 'muted'}>
-              {pushStatus}
-            </Badge>
-          </div>
-          <p className="text-xs text-text-muted">
-            Receive real-time approval, pass issuance, and timetable-specific OD alerts even when
-            PassProof is closed.
-          </p>
-          {pushStatus === 'denied' && (
-            <p className="text-[11px] text-red-700 bg-red-50 rounded-lg px-2.5 py-1.5">
-              Notifications are blocked in browser settings. Enable notifications for this site in your browser/device settings.
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" onClick={handleEnableWebPush} disabled={pushBusy}>
-              {pushBusy ? 'Working...' : 'Enable Push Notifications'}
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={handleSendTestPush} disabled={pushBusy}>
-              Send Test Notification
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={handleDisableWebPush} disabled={pushBusy}>
-              Disable
-            </Button>
-          </div>
+          {(() => {
+            const activeCount = pushSyncQuery.data?.activeCount ?? 0;
+            const hasInactiveOnly = pushSyncQuery.data?.hasInactiveOnly ?? false;
+            const statusLabel =
+              pushStatus === 'denied'
+                ? 'Blocked'
+                : pushStatus === 'granted' && activeCount > 0
+                  ? 'Active'
+                  : pushStatus === 'granted'
+                    ? 'Setup Required'
+                    : hasInactiveOnly
+                      ? 'Disabled'
+                      : 'Setup Required';
+            const badgeVariant =
+              statusLabel === 'Active'
+                ? 'approved'
+                : statusLabel === 'Blocked'
+                  ? 'rejected'
+                  : 'pending';
+            return (
+              <>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <BellRing className="h-4 w-4 text-primary-container" />
+                    <h3 className="text-sm font-bold text-text-primary">Background Web Push</h3>
+                  </div>
+                  <Badge variant={badgeVariant}>{statusLabel}</Badge>
+                </div>
+                <p className="text-xs text-text-muted">
+                  Receive real-time approval, pass issuance, and timetable-specific OD alerts even when
+                  PassProof is closed.
+                </p>
+                {statusLabel === 'Blocked' && (
+                  <p className="text-[11px] text-red-700 bg-red-50 rounded-lg px-2.5 py-1.5">
+                    Notifications are blocked in browser settings. Enable notifications for this site in your browser/device settings.
+                  </p>
+                )}
+                {statusLabel === 'Setup Required' && (
+                  <p className="text-[11px] text-[#795900] bg-[#FFF8E1] rounded-lg px-2.5 py-1.5">
+                    Permission is granted, or subscription is not yet linked to this session. Click{' '}
+                    <strong>{pushStatus === 'granted' ? 'Reconnect Notifications' : 'Enable Push Notifications'}</strong>.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" size="sm" onClick={handleEnableWebPush} disabled={pushBusy}>
+                    {pushBusy
+                      ? 'Working...'
+                      : pushStatus === 'granted' && activeCount === 0
+                        ? 'Reconnect Notifications'
+                        : 'Enable Push Notifications'}
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={handleSendTestPush} disabled={pushBusy}>
+                    Send Test Notification
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={handleDisableWebPush} disabled={pushBusy}>
+                    Disable
+                  </Button>
+                </div>
+              </>
+            );
+          })()}
         </div>
 
         {/* Install App & iOS Guide */}
