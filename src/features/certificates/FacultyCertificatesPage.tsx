@@ -456,31 +456,30 @@ export function FacultyCertificatesPage() {
       const usedStudentFolders = new Map<string, string>();
       const cleanSeg = (s: string) =>
         s
-          .replace(/[^A-Za-z0-9 _.-]/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .replace(/\.+$/, '')
-          .slice(0, 40) || 'Item';
+          .replace(/[^A-Za-z0-9_-]/g, '_')
+          .replace(/_+/g, '_')
+          .replace(/^_|_$/g, '')
+          .slice(0, 32) || 'Item';
 
       for (const c of filteredCerts) {
         processed++;
         setZipProgress(`Packaging ${processed}/${filteredCerts.length}...`);
 
-        const baseEvKey = `${cleanSeg(c.event_name)} - ${cleanSeg(c.event_date)}`;
+        const baseEvKey = `${cleanSeg(c.event_name)}_${cleanSeg(c.event_date)}`;
         const evKeyId = String(c.event_id || c.id);
         let evFolder = baseEvKey;
         if (usedEventFolders.has(baseEvKey) && usedEventFolders.get(baseEvKey) !== evKeyId) {
-          evFolder = `${baseEvKey} (${evKeyId.slice(0, 6)})`;
+          evFolder = `${baseEvKey}_${evKeyId.slice(0, 6)}`;
         } else {
           usedEventFolders.set(baseEvKey, evKeyId);
         }
 
         const regOrRoll = cleanSeg(c.students?.register_no || c.students?.roll_no || 'STUDENT');
         const stuName = cleanSeg(c.students?.full_name || 'Student');
-        const baseStuKey = `${evFolder}/${regOrRoll} - ${stuName}`;
-        let stuFolder = `${regOrRoll} - ${stuName}`;
+        const baseStuKey = `${evFolder}/${regOrRoll}_${stuName}`;
+        let stuFolder = `${regOrRoll}_${stuName}`;
         if (usedStudentFolders.has(baseStuKey) && usedStudentFolders.get(baseStuKey) !== String(c.id)) {
-          stuFolder = `${stuFolder} (${String(c.id).slice(0, 6)})`;
+          stuFolder = `${stuFolder}_${String(c.id).slice(0, 6)}`;
         } else {
           usedStudentFolders.set(baseStuKey, String(c.id));
         }
@@ -501,7 +500,8 @@ export function FacultyCertificatesPage() {
           const fileName = `Certificate_${String(f.file_slot).padStart(2, '0')}.${ext}`;
           const relPath = `Certificates/${evFolder}/${stuFolder}/${fileName}`;
           zip.file(relPath, await blob.arrayBuffer());
-          relPaths[f.file_slot] = relPath;
+          // Store Windows-native relative backslash path (no URI encoding) matching Microsoft Excel OOXML output
+          relPaths[f.file_slot] = relPath.replace(/\//g, '\\');
         }
 
         const row = ws.addRow([
@@ -521,9 +521,9 @@ export function FacultyCertificatesPage() {
           c.status,
           c.drive_sync_status,
           sanitizeSpreadsheetCell(c.remarks || '-'),
-          relPaths[1] ? { text: 'Open Certificate 01', hyperlink: encodeURI(relPaths[1]) } : '-',
-          relPaths[2] ? { text: 'Open Certificate 02', hyperlink: encodeURI(relPaths[2]) } : '-',
-          relPaths[3] ? { text: 'Open Certificate 03', hyperlink: encodeURI(relPaths[3]) } : '-',
+          relPaths[1] ? { text: 'Open Offline', hyperlink: relPaths[1] } : '-',
+          relPaths[2] ? { text: 'Open Offline', hyperlink: relPaths[2] } : '-',
+          relPaths[3] ? { text: 'Open Offline', hyperlink: relPaths[3] } : '-',
           { text: 'Open Online', hyperlink: `https://rec-od-pass.vercel.app/certificates/view/${c.id}` },
         ]);
         for (const colIdx of [17, 18, 19, 20]) {
