@@ -43,7 +43,7 @@ registerRoute(
 
 self.addEventListener('push', (event) => {
   if (!event.data) return;
-  let payload: { title?: string; body?: string; url?: string } = {};
+  let payload: { title?: string; body?: string; url?: string; tag?: string } = {};
   try {
     payload = event.data.json();
   } catch {
@@ -56,6 +56,7 @@ self.addEventListener('push', (event) => {
     body: payload.body || 'You have a new update in PassProof. Open the app to view details.',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
+    tag: payload.tag || 'passproof-notification',
     data: { url: payload.url || '/' },
   };
 

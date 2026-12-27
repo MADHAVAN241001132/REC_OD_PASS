@@ -238,9 +238,12 @@ export function FacultyCertificatesPage() {
       if (row.students?.user_id) {
         await supabase.from('notifications').insert({
           user_id: row.students.user_id,
+          category: 'event_status',
           title: 'Event Certificate Verified',
           message: `Your certificate submission for "${row.event_name}" has been verified.`,
-          type: 'certificate_verified',
+          action_url: '/student/certificates',
+          related_entity_type: 'event_certificate_submissions',
+          related_entity_id: row.id,
         });
       }
       toast.success('Certificate verified.');
@@ -279,9 +282,12 @@ export function FacultyCertificatesPage() {
       if (resubmitTarget.students?.user_id) {
         await supabase.from('notifications').insert({
           user_id: resubmitTarget.students.user_id,
+          category: 'event_status',
           title: 'Certificate Resubmission Required',
           message: `Resubmission requested for "${resubmitTarget.event_name}": ${resubmitRemarks.trim()}`,
-          type: 'certificate_resubmission',
+          action_url: '/student/certificates',
+          related_entity_type: 'event_certificate_submissions',
+          related_entity_id: resubmitTarget.id,
         });
       }
       toast.success('Resubmission requested.');
