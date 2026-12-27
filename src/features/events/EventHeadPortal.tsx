@@ -56,7 +56,6 @@ import { TimePicker12h } from '@/components/shared/TimePicker12h';
 import {
   fetchDepartments,
   fetchOdApplications,
-  fetchStudentsList,
 } from '@/services/passproofService';
 import {
   getAuthorityCardInfo,
@@ -777,6 +776,9 @@ export function ManageEventParticipantsPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const [search, setSearch] = useState('');
+  const [yearFilter, setYearFilter] = useState('');
+  const [semesterFilter, setSemesterFilter] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('');
   const [participantFilter, setParticipantFilter] = useState<'all' | 'active' | 'withdrawn' | 'self' | 'assigned' | 'cancelled'>('all');
   const [selectedToAdd, setSelectedToAdd] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
@@ -814,9 +816,27 @@ export function ManageEventParticipantsPage() {
   });
 
   const studentsQuery = useQuery({
-    queryKey: ['all-students-picker'],
-    enabled: isSupabaseConfigured,
-    queryFn: () => fetchStudentsList(),
+    queryKey: ['event-eligible-students', eventId],
+    enabled: Boolean(eventId && isSupabaseConfigured),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_event_eligible_students', {
+        p_event_id: eventId!,
+      });
+      if (error) throw error;
+      return (data ?? []) as Array<{
+        id: string;
+        full_name: string;
+        roll_no: string;
+        register_no: string;
+        year_of_study: number;
+        section: string;
+        department_id: string;
+        department_name: string;
+        semester_number: number | null;
+        semester_label: string | null;
+        academic_year_label: string | null;
+      }>;
+    },
   });
 
   const existingIds = new Set(
@@ -851,14 +871,26 @@ export function ManageEventParticipantsPage() {
         { roll_no: sb?.roll_no, full_name: sb?.full_name },
       );
     });
-  const candidateStudents = (studentsQuery.data ?? [])
+  const availableYears = Array.from(new Set((studentsQuery.data ?? []).map((s) => s.year_of_study).filter(Boolean))).sort((a, b) => a - b);
+  const availableSemesters = Array.from(new Set((studentsQuery.data ?? []).map((s) => s.semester_number).filter((v): v is number => v !== null))).sort((a, b) => a - b);
+  const availableSections = Array.from(new Set((studentsQuery.data ?? []).map((s) => s.section).filter(Boolean))).sort();
+
+  const allFilteredCandidates = (studentsQuery.data ?? [])
     .filter((s) => !existingIds.has(s.id))
+    .filter((s) => (!yearFilter || String(s.year_of_study) === yearFilter))
+    .filter((s) => (!semesterFilter || String(s.semester_number ?? '') === semesterFilter))
+    .filter((s) => (!sectionFilter || s.section === sectionFilter))
     .filter((s) => {
       const q = search.trim().toLowerCase();
-      return !q || s.roll_no.toLowerCase().includes(q) || s.full_name.toLowerCase().includes(q);
+      return (
+        !q ||
+        s.roll_no.toLowerCase().includes(q) ||
+        (s.register_no ?? '').toLowerCase().includes(q) ||
+        s.full_name.toLowerCase().includes(q)
+      );
     })
-    .sort(compareStudentAttendanceOrder)
-    .slice(0, 25);
+    .sort(compareStudentAttendanceOrder);
+  const candidateStudents = allFilteredCandidates.slice(0, 60);
 
   const handleAddStudents = async (studentIds: string[]) => {
     if (studentIds.length === 0) return;
@@ -1049,10 +1081,77 @@ export function ManageEventParticipantsPage() {
               )}
             </div>
             <Input
-              placeholder="Search student by Roll No or Name..."
+              placeholder="Search student by Name, Register No, or Roll No..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={yearFilter}
+                onChange={(e) => setYearFilter(e.target.value)}
+                className="h-9 rounded-lg border border-border-subtle bg-surface-container-low px-2 text-xs"
+              >
+                <option value="">All Years</option>
+                {availableYears.map((y) => (
+                  <option key={y} value={String(y)}>
+                    Year {y}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={semesterFilter}
+                onChange={(e) => setSemesterFilter(e.target.value)}
+                className="h-9 rounded-lg border border-border-subtle bg-surface-container-low px-2 text-xs"
+              >
+                <option value="">All Semesters</option>
+                {availableSemesters.map((sem) => (
+                  <option key={sem} value={String(sem)}>
+                    Sem {sem}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={sectionFilter}
+                onChange={(e) => setSectionFilter(e.target.value)}
+                className="h-9 rounded-lg border border-border-subtle bg-surface-container-low px-2 text-xs"
+              >
+                <option value="">All Sections</option>
+                {availableSections.map((sec) => (
+                  <option key={sec} value={sec}>
+                    Sec {sec}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+              <span>
+                Showing {candidateStudents.length} of {allFilteredCandidates.length} eligible student(s)
+              </span>
+              <div className="flex items-center gap-2">
+                {allFilteredCandidates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: Record<string, boolean> = {};
+                      for (const st of allFilteredCandidates) next[st.id] = true;
+                      setSelectedToAdd(next);
+                    }}
+                    className="font-bold text-[#681B91] hover:underline"
+                  >
+                    Select All Filtered ({allFilteredCandidates.length})
+                  </button>
+                )}
+                {Object.values(selectedToAdd).some(Boolean) && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedToAdd({})}
+                    className="font-semibold text-text-muted hover:underline"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="divide-y divide-surface-container max-h-80 overflow-y-auto">
               {candidateStudents.map((st) => (
                 <div key={st.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
@@ -1068,7 +1167,7 @@ export function ManageEventParticipantsPage() {
                     <div className="min-w-0">
                       <p className="font-bold text-text-primary truncate">{st.full_name}</p>
                       <p className="text-text-muted truncate">
-                        {st.roll_no} • {st.department_name}
+                        {st.register_no} • Sec {st.section} • Year {st.year_of_study}
                       </p>
                     </div>
                   </label>
