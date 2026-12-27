@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { ROLE_HOME_ROUTES } from '@/lib/constants';
 import type { AppRole } from '@/types/domain';
-import { CardSkeleton } from '@/components/shared/cards';
+import { RecLoader } from '@/components/shared/RecLoader';
 
 export function ProtectedRoute({
   allowedRoles,
@@ -16,9 +16,11 @@ export function ProtectedRoute({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-canvas-base p-6">
-        <CardSkeleton count={6} />
-      </div>
+      <RecLoader
+        fullScreen
+        label="Loading REC PassProof..."
+        sublabel="Verifying your session and workspace permissions"
+      />
     );
   }
 

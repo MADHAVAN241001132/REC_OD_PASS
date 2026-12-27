@@ -137,6 +137,50 @@ input[type='datetime-local']::-webkit-date-and-time-value {
   min-height: 1.25em;
 }
 
+@keyframes rec-orbit-cw {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes rec-orbit-ccw {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes rec-pulse-soft {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.rec-animate-orbit-cw {
+  animation: rec-orbit-cw 1.25s linear infinite;
+  transform-origin: center;
+}
+
+.rec-animate-orbit-ccw {
+  animation: rec-orbit-ccw 1.85s linear infinite;
+  transform-origin: center;
+}
+
+.rec-animate-pulse-soft {
+  animation: rec-pulse-soft 1.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

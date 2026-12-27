@@ -272,3 +272,5 @@ export function ActionCard({
     </div>
   );
 }
+
+export { RecLoader, RecInlineLoader } from '@/components/shared/RecLoader';

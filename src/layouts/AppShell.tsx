@@ -20,6 +20,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { PwaBanners } from '@/features/pwa/PwaHooksAndBanners';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { setGlobalLoader } from '@/components/shared/RecLoader';
 import { ProfileDropdown } from '@/components/shared/ProfileDropdown';
 import { RoleSwitcherDropdown } from '@/components/shared/RoleSwitcherDropdown';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
@@ -99,6 +100,7 @@ export function AppShell({
 
   const handleRoleSwitch = (nextRole: AppRole) => {
     if (nextRole === user.role) return;
+    setGlobalLoader(true, `Switching to ${ROLE_LABELS[nextRole]}...`);
     switchRole(nextRole);
     setDrawerOpen(false);
     if (isSupabaseConfigured) {
@@ -109,6 +111,7 @@ export function AppShell({
       });
     }
     navigate(ROLE_HOME_ROUTES[nextRole], { replace: true });
+    requestAnimationFrame(() => setGlobalLoader(false));
   };
 
   const navigateBackNow = () => {

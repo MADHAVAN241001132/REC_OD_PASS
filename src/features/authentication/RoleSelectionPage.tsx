@@ -17,6 +17,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { ROLE_DESCRIPTIONS, ROLE_HOME_ROUTES, ROLE_LABELS } from '@/lib/constants';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { setGlobalLoader } from '@/components/shared/RecLoader';
 import type { AppRole } from '@/types/domain';
 import { cn } from '@/lib/utils';
 
@@ -46,8 +47,10 @@ export function RoleSelectionPage() {
   }
 
   const handleSelectRole = (role: AppRole) => {
+    setGlobalLoader(true, `Opening ${ROLE_LABELS[role]} Dashboard...`);
     switchRole(role);
     navigate(ROLE_HOME_ROUTES[role], { replace: true });
+    requestAnimationFrame(() => setGlobalLoader(false));
   };
 
   const handleLogout = async () => {
