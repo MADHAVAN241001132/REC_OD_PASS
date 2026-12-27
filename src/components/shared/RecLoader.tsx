@@ -2,28 +2,46 @@ import { useEffect, useState } from 'react';
 import { RECLogo } from '@/components/shared/RECLogo';
 import { cn } from '@/lib/utils';
 
-type LoaderListener = (state: { active: boolean; label?: string }) => void;
+interface LoaderState {
+  active: boolean;
+  label?: string;
+  sublabel?: string;
+  progress?: number | null;
+}
+
+type LoaderListener = (state: LoaderState) => void;
 let loaderListener: LoaderListener | null = null;
 
-export function setGlobalLoader(active: boolean, label?: string) {
-  loaderListener?.({ active, label });
+export function setGlobalLoader(
+  active: boolean,
+  label?: string,
+  sublabel?: string,
+  progress?: number | null,
+) {
+  loaderListener?.({ active, label, sublabel, progress });
 }
 
 export function RecLoader({
   fullScreen = false,
-  label = 'Loading REC PassProof...',
+  label = 'Initializing REC PassProof...',
   sublabel,
+  progress,
   size = 'md',
   className,
 }: {
   fullScreen?: boolean;
   label?: string;
   sublabel?: string;
+  progress?: number | null;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }) {
   const ringDim = size === 'sm' ? 60 : size === 'lg' ? 104 : 84;
   const logoSizeClass = size === 'sm' ? 'h-8 w-8' : size === 'lg' ? 'h-14 w-14' : 'h-11 w-11';
+  const clampedProgress =
+    typeof progress === 'number' && !Number.isNaN(progress)
+      ? Math.max(0, Math.min(100, Math.round(progress)))
+      : null;
 
   return (
     <div
@@ -42,18 +60,12 @@ export function RecLoader({
         className="relative flex items-center justify-center"
         style={{ width: ringDim, height: ringDim }}
       >
-        {/* Soft Purple & Gold Glow */}
         <div
           aria-hidden="true"
           className="rec-animate-pulse-soft absolute inset-1 rounded-full bg-gradient-to-tr from-[#681B91]/20 via-[#E9B949]/25 to-[#4C0070]/20 blur-md"
         />
 
-        {/* Dual Purple-and-Gold Orbital SVG Rings */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 100 100"
-          className="absolute inset-0 h-full w-full"
-        >
+        <svg aria-hidden="true" viewBox="0 0 100 100" className="absolute inset-0 h-full w-full">
           <circle
             cx="50"
             cy="50"
@@ -87,7 +99,6 @@ export function RecLoader({
           />
         </svg>
 
-        {/* Centered REC Logo */}
         <div className="relative z-10 flex items-center justify-center rounded-2xl bg-white/95 p-1.5 shadow-sm ring-1 ring-[#681B91]/15">
           <RECLogo variant="compact" className={logoSizeClass} />
         </div>
@@ -100,6 +111,17 @@ export function RecLoader({
       )}
       {sublabel && (
         <p className="mt-1 text-xs text-text-muted max-w-xs">{sublabel}</p>
+      )}
+      {clampedProgress !== null && (
+        <div className="mt-3 w-48 space-y-1">
+          <div className="h-1.5 w-full rounded-full bg-[#E7B4FF]/40 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#681B91] to-[#E9B949] transition-all duration-200"
+              style={{ width: `${clampedProgress}%` }}
+            />
+          </div>
+          <p className="text-[11px] font-bold text-[#681B91]">{clampedProgress}%</p>
+        </div>
       )}
     </div>
   );
@@ -120,13 +142,7 @@ export function RecInlineLoader({
       aria-live="polite"
       className={cn('inline-flex items-center gap-2', className)}
     >
-      <svg
-        aria-hidden="true"
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        className="shrink-0"
-      >
+      <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className="shrink-0">
         <circle
           cx="12"
           cy="12"
@@ -165,9 +181,7 @@ export function RecInlineLoader({
 }
 
 export function GlobalLoaderOverlay() {
-  const [state, setState] = useState<{ active: boolean; label?: string }>({
-    active: false,
-  });
+  const [state, setState] = useState<LoaderState>({ active: false });
 
   useEffect(() => {
     loaderListener = setState;
@@ -181,8 +195,9 @@ export function GlobalLoaderOverlay() {
   return (
     <RecLoader
       fullScreen
-      label={state.label || 'Loading REC PassProof...'}
-      sublabel="Rajalakshmi Engineering College • Smart OD Pass"
+      label={state.label || 'Initializing REC PassProof...'}
+      sublabel={state.sublabel || 'Rajalakshmi Engineering College • Smart OD Pass'}
+      progress={state.progress}
     />
   );
 }

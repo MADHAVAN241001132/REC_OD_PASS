@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { extractErrorMessage } from '@/lib/utils';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { setGlobalLoader } from '@/components/shared/RecLoader';
 import { AutoPwaInstallBanner } from '@/components/shared/PwaInstallPrompt';
 
 const loginSchema = z.object({
@@ -45,8 +46,10 @@ export function LoginPage() {
 
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
+    setGlobalLoader(true, 'Verifying your credentials...', 'Secure authentication in progress');
     try {
       const result = await signInWithIdentifier(values.identifier, values.password);
+      setGlobalLoader(true, 'Preparing your dashboard...', 'Loading your workspace and permissions');
       if (result.mustChangePassword) {
         navigate('/change-password', { replace: true });
       } else if (result.roles.length > 1) {
@@ -56,6 +59,8 @@ export function LoginPage() {
       }
     } catch (err) {
       setServerError(extractErrorMessage(err));
+    } finally {
+      setGlobalLoader(false);
     }
   };
 

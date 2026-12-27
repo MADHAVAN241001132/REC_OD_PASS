@@ -20,6 +20,8 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { CardSkeleton } from '@/components/shared/cards';
+import { RECLogo } from '@/components/shared/RECLogo';
+import { setGlobalLoader } from '@/components/shared/RecLoader';
 
 interface MaintenanceStatusPayload {
   is_enabled: boolean;
@@ -57,8 +59,27 @@ function toLocalDatetimeInput(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  // Format explicitly in Asia/Kolkata (+05:30)
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+  const hh = get('hour') === '24' ? '00' : get('hour');
+  return `${get('year')}-${get('month')}-${get('day')}T${hh}:${get('minute')}`;
+}
+
+function fromISTDatetimeInput(localStr: string): string | null {
+  if (!localStr.trim()) return null;
+  // Interpret YYYY-MM-DDTHH:mm as Asia/Kolkata (+05:30)
+  const d = new Date(`${localStr}:00+05:30`);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
 }
 
 export function MaintenanceControlPanel() {
@@ -169,15 +190,22 @@ export function MaintenanceControlPanel() {
 
   async function saveMaintenance(nextEnabled: boolean, overrideMode?: 'immediate' | 'scheduled' | 'emergency') {
     setSaving(true);
+    setGlobalLoader(
+      true,
+      nextEnabled ? 'Activating maintenance mode...' : 'Restoring system access...',
+      'Updating Asia/Kolkata schedule and system policies',
+    );
     try {
       const m = overrideMode ?? mode;
+      const startIso = fromISTDatetimeInput(startAt);
+      const endIso = fromISTDatetimeInput(endAt);
       const { error } = await supabase.rpc('admin_set_maintenance_config', {
         p_is_enabled: nextEnabled,
         p_mode: m,
         p_title: title,
         p_message: message,
-        p_start_at: startAt ? new Date(startAt).toISOString() : null,
-        p_end_at: endAt ? new Date(endAt).toISOString() : null,
+        p_start_at: startIso,
+        p_end_at: endIso,
         p_auto_deactivate: autoDeactivate,
       });
       if (error) throw error;
@@ -187,6 +215,7 @@ export function MaintenanceControlPanel() {
     } catch (err) {
       toast.error(extractErrorMessage(err));
     } finally {
+      setGlobalLoader(false);
       setSaving(false);
     }
   }
@@ -195,9 +224,10 @@ export function MaintenanceControlPanel() {
     if (selectedIds.length === 0) return;
     setGrantBusy(true);
     try {
+      const expiresIso = fromISTDatetimeInput(expiryAt);
       const rows = selectedIds.map((uid) => ({
         user_id: uid,
-        expires_at: expiryAt ? new Date(expiryAt).toISOString() : null,
+        expires_at: expiresIso,
         notes: 'Granted via Maintenance Control Centre',
       }));
       const { error } = await supabase
@@ -208,7 +238,8 @@ export function MaintenanceControlPanel() {
         actor_role: 'admin',
         action: 'maintenance_allowlist_granted',
         entity_type: 'maintenance_allowlist',
-        details: { count: selectedIds.length, expires_at: expiryAt || null },
+        after_state: { count: selectedIds.length, expires_at: expiresIso },
+        human_message: `Granted maintenance access to ${selectedIds.length} user(s).`,
       });
       toast.success(`Granted maintenance access to ${selectedIds.length} user(s).`);
       setSelectedIds([]);
@@ -230,6 +261,7 @@ export function MaintenanceControlPanel() {
         action: 'maintenance_allowlist_revoked',
         entity_type: 'maintenance_allowlist',
         entity_id: userId,
+        human_message: 'Revoked maintenance allowlist access.',
       });
       toast.success('Maintenance access revoked.');
       await queryClient.invalidateQueries({ queryKey: ['maintenance-allowlist'] });
@@ -538,7 +570,7 @@ export function MaintenanceScreen({
     <div className="min-h-dvh flex items-center justify-center bg-gradient-to-br from-[#FBF7FE] via-white to-[#F3E8FA] p-4">
       <div className="max-w-lg w-full rounded-3xl border border-[#E7B4FF] bg-white p-6 sm:p-8 shadow-xl text-center space-y-5">
         <div className="flex flex-col items-center gap-2">
-          <img src="/rec-logo.png" alt="REC Logo" className="h-14 w-auto object-contain" />
+          <RECLogo variant="pass" />
           <div className="text-xs font-extrabold uppercase tracking-wider text-primary-container">
             Rajalakshmi Engineering College • REC PassProof
           </div>

@@ -142,9 +142,14 @@ export function AppShell({
 
   const handleLogout = async () => {
     setDrawerOpen(false);
-    queryClient.clear();
-    await signOut();
-    navigate('/login', { replace: true });
+    setGlobalLoader(true, 'Signing you out...', 'Closing your session securely');
+    try {
+      queryClient.clear();
+      await signOut();
+      navigate('/login', { replace: true });
+    } finally {
+      setGlobalLoader(false);
+    }
   };
 
   return (

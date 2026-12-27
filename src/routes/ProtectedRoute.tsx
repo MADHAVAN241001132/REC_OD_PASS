@@ -18,7 +18,7 @@ export function ProtectedRoute({
     return (
       <RecLoader
         fullScreen
-        label="Loading REC PassProof..."
+        label="Initializing REC PassProof..."
         sublabel="Verifying your session and workspace permissions"
       />
     );

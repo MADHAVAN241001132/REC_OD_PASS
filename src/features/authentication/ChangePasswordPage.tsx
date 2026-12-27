@@ -10,6 +10,7 @@ import { ROLE_HOME_ROUTES } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/shared/PasswordInput';
+import { setGlobalLoader } from '@/components/shared/RecLoader';
 import { extractErrorMessage } from '@/lib/utils';
 
 const schema = z
@@ -48,6 +49,7 @@ export function ChangePasswordPage() {
 
   const onSubmit = async (values: FormValues) => {
     setErrorMsg(null);
+    setGlobalLoader(true, 'Updating your password...', 'Securing your PassProof credentials');
     try {
       const { data: sessData } = await supabase.auth.getSession();
       const activeEmail = user?.email ?? sessData.session?.user?.email;
@@ -86,6 +88,8 @@ export function ChangePasswordPage() {
       }
     } catch (err) {
       setErrorMsg(extractErrorMessage(err));
+    } finally {
+      setGlobalLoader(false);
     }
   };
 
