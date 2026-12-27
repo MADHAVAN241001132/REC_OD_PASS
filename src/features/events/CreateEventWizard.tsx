@@ -329,7 +329,7 @@ export function CreateEventWizard() {
         { label: isEditing ? 'Edit Event' : 'Create Event' },
       ]}
     >
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start pb-20 lg:pb-4">
         {/* Left Step Navigation Panel */}
         <aside className="lg:col-span-3 rounded-2xl border border-[#E7B4FF] bg-white p-4 shadow-sm space-y-2">
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-primary px-1">
@@ -442,27 +442,27 @@ export function CreateEventWizard() {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-border-subtle bg-surface-container-low p-4 space-y-3">
+              <div className="rounded-xl border border-border-subtle bg-surface-container-low p-3.5 sm:p-4 space-y-3 overflow-hidden">
                 <p className="text-xs font-bold text-primary flex items-center gap-1.5">
                   <Calendar className="h-4 w-4" />
                   Event Schedule (Single or Multi-Day)
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <Label>Start Date *</Label>
-                    <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                    <Input type="date" className="w-full max-w-full min-w-0 h-11" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <Label>End Date *</Label>
-                    <Input type="date" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} />
+                    <Input type="date" className="w-full max-w-full min-w-0 h-11" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} />
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <Label>Start Time *</Label>
-                    <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                    <Input type="time" className="w-full max-w-full min-w-0 h-11" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <Label>End Time *</Label>
-                    <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+                    <Input type="time" className="w-full max-w-full min-w-0 h-11" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
                   </div>
                 </div>
               </div>
@@ -578,21 +578,21 @@ export function CreateEventWizard() {
 
               {/* Deadlines & Capacity */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <Label>Reg. Open Date</Label>
-                  <Input type="date" value={regOpenDate} onChange={(e) => setRegOpenDate(e.target.value)} />
+                  <Input type="date" className="w-full max-w-full min-w-0 h-11" value={regOpenDate} onChange={(e) => setRegOpenDate(e.target.value)} />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <Label>Reg. Open Time</Label>
-                  <Input type="time" value={regOpenTime} onChange={(e) => setRegOpenTime(e.target.value)} />
+                  <Input type="time" className="w-full max-w-full min-w-0 h-11" value={regOpenTime} onChange={(e) => setRegOpenTime(e.target.value)} />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <Label>Reg. Deadline Date *</Label>
-                  <Input type="date" value={regDeadlineDate} max={endDate} onChange={(e) => setRegDeadlineDate(e.target.value)} />
+                  <Input type="date" className="w-full max-w-full min-w-0 h-11" value={regDeadlineDate} max={endDate} onChange={(e) => setRegDeadlineDate(e.target.value)} />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <Label>Reg. Deadline Time *</Label>
-                  <Input type="time" value={regDeadlineTime} onChange={(e) => setRegDeadlineTime(e.target.value)} />
+                  <Input type="time" className="w-full max-w-full min-w-0 h-11" value={regDeadlineTime} onChange={(e) => setRegDeadlineTime(e.target.value)} />
                 </div>
               </div>
 
@@ -722,7 +722,9 @@ export function CreateEventWizard() {
               <div className="rounded-xl border border-[#E7B4FF] bg-[#FBF7FE] p-4 space-y-2 text-xs">
                 <span className="font-extrabold text-primary block">Mandatory Event OD Approval Workflow</span>
                 <div className="flex flex-wrap items-center gap-2 font-bold text-[#681B91]">
-                  <Badge variant="lavender">Event Head Submission</Badge>
+                  <Badge variant="lavender">
+                    {isFacultyPortal ? 'Faculty Submission' : 'Event Head Submission'}
+                  </Badge>
                   <span>→</span>
                   <Badge variant="lavender">AHOD Approval</Badge>
                   <span>→</span>
@@ -730,7 +732,7 @@ export function CreateEventWizard() {
                   <span>→</span>
                   <Badge variant="approved">Individual Digital OD Passes</Badge>
                 </div>
-                <p className="text-[11px] text-text-muted">Class Incharge and Mentor are excluded from Event Head-created Event OD approvals.</p>
+                <p className="text-[11px] text-text-muted">Class Incharge and Mentor are excluded from Organizer-created Event OD approvals.</p>
               </div>
             </div>
           )}

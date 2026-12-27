@@ -298,6 +298,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         p_action: 'logout',
         p_active_role: user.role,
       });
+      // Detach current device's Web Push subscription so previous user's alerts do not leak
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.getRegistration();
+          const sub = await reg?.pushManager.getSubscription();
+          if (sub?.endpoint) {
+            await supabase
+              .from('push_subscriptions')
+              .update({ is_active: false })
+              .eq('user_id', user.id)
+              .eq('endpoint', sub.endpoint);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
     }
     if (typeof window !== 'undefined' && user?.id) {
       window.localStorage.removeItem(`${ACTIVE_ROLE_STORAGE_PREFIX}${user.id}`);

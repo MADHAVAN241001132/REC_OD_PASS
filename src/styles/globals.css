@@ -115,6 +115,28 @@
   }
 }
 
+/* iOS Safari / WebKit native date & time picker containment (Q2) */
+input[type='date'],
+input[type='time'],
+input[type='datetime-local'] {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 44px;
+  min-height: 44px;
+  line-height: 1.25;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input[type='date']::-webkit-date-and-time-value,
+input[type='time']::-webkit-date-and-time-value,
+input[type='datetime-local']::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.25em;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

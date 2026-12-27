@@ -64,7 +64,11 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data as { url?: string } | undefined)?.url || '/';
+  const rawUrl = (event.notification.data as { url?: string } | undefined)?.url || '/';
+  const baseUrl = 'https://rec-od-pass.vercel.app';
+  const targetUrl = rawUrl.startsWith('http')
+    ? rawUrl.replace(/^http:\/\/localhost:\d+/i, baseUrl)
+    : `${baseUrl}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {

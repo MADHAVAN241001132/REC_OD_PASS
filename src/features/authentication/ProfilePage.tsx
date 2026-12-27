@@ -275,20 +275,27 @@ export function ProfilePage() {
   };
 
   const handleEnableWebPush = async () => {
-    const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim();
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-      toast.error('Web Push is not supported in this browser.');
-      return;
-    }
-    if (!vapidPublicKey) {
-      toast.error(
-        'VITE_VAPID_PUBLIC_KEY is not configured. See DEPLOYMENT.md for VAPID Web Push setup.',
-      );
+      toast.error('Web Push is not supported in this browser. On iPhone, add PassProof to Home Screen first.');
       return;
     }
 
     setPushBusy(true);
     try {
+      let vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim();
+      if (!vapidPublicKey) {
+        const { data: cfg } = await supabase
+          .from('system_settings')
+          .select('value')
+          .eq('key', 'vapid_public_key')
+          .maybeSingle();
+        if (cfg?.value) vapidPublicKey = String(cfg.value).replace(/"/g, '').trim();
+      }
+      if (!vapidPublicKey) {
+        toast.error('VAPID public key is not configured.');
+        return;
+      }
+
       const perm = await Notification.requestPermission();
       setPushStatus(perm);
       if (perm !== 'granted') {
@@ -304,19 +311,69 @@ export function ProfilePage() {
       });
 
       const subJson = sub.toJSON();
-      await supabase.from('push_subscriptions').upsert(
+      const { error: upErr } = await supabase.from('push_subscriptions').upsert(
         {
           user_id: user.id,
           endpoint: sub.endpoint,
           p256dh: subJson.keys?.p256dh || '',
           auth_secret: subJson.keys?.auth || '',
           user_agent: navigator.userAgent,
+          platform: navigator.platform || 'web',
           is_active: true,
+          updated_at: new Date().toISOString(),
         },
         { onConflict: 'user_id,endpoint' },
       );
+      if (upErr) throw upErr;
 
       toast.success('Background push notifications enabled for this device.');
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisableWebPush = async () => {
+    setPushBusy(true);
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = await reg?.pushManager.getSubscription();
+        if (sub) {
+          await supabase
+            .from('push_subscriptions')
+            .update({ is_active: false })
+            .eq('user_id', user.id)
+            .eq('endpoint', sub.endpoint);
+          await sub.unsubscribe();
+        }
+      }
+      toast.success('Push notifications disabled on this device.');
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushBusy(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('send-web-push', {
+        body: {
+          action: 'test',
+          title: 'REC PassProof — Test Alert',
+          body: 'Background Web Push notifications are active on this device.',
+          url: 'https://rec-od-pass.vercel.app/notifications',
+        },
+      });
+      if (error) throw error;
+      if (data?.sent > 0) {
+        toast.success(`Test push sent to ${data.sent} active device(s).`);
+      } else {
+        toast.warning(data?.message || 'No active push subscription found on this device. Enable push first.');
+      }
     } catch (err) {
       toast.error(extractErrorMessage(err));
     } finally {
@@ -898,9 +955,22 @@ export function ProfilePage() {
             Receive real-time approval, pass issuance, and timetable-specific OD alerts even when
             PassProof is closed.
           </p>
-          <Button type="button" onClick={handleEnableWebPush} disabled={pushBusy}>
-            {pushBusy ? 'Subscribing...' : 'Enable Push Notifications on This Device'}
-          </Button>
+          {pushStatus === 'denied' && (
+            <p className="text-[11px] text-red-700 bg-red-50 rounded-lg px-2.5 py-1.5">
+              Notifications are blocked in browser settings. Enable notifications for this site in your browser/device settings.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" onClick={handleEnableWebPush} disabled={pushBusy}>
+              {pushBusy ? 'Working...' : 'Enable Push Notifications'}
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={handleSendTestPush} disabled={pushBusy}>
+              Send Test Notification
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={handleDisableWebPush} disabled={pushBusy}>
+              Disable
+            </Button>
+          </div>
         </div>
 
         {/* Install App & iOS Guide */}

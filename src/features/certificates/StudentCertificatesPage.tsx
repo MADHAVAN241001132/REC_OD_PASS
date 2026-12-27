@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   Cloud,
-  Download,
   Eye,
   FileText,
   RefreshCw,
@@ -11,6 +10,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -20,7 +20,6 @@ import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -548,44 +547,14 @@ export function StudentCertificatesPage() {
         </div>
       )}
 
-      {/* Preview Modal */}
-      <Dialog open={Boolean(previewFile)} onOpenChange={(o) => !o && setPreviewFile(null)}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{previewFile?.name}</DialogTitle>
-            <DialogDescription>Uploaded certificate preview</DialogDescription>
-          </DialogHeader>
-          {previewFile && (
-            <div className="space-y-3">
-              {previewFile.mime === 'application/pdf' ? (
-                <iframe
-                  src={previewFile.url}
-                  title={previewFile.name}
-                  className="w-full h-[65vh] rounded-xl border border-border-subtle"
-                />
-              ) : (
-                <img
-                  src={previewFile.url}
-                  alt={previewFile.name}
-                  className="max-h-[65vh] mx-auto rounded-xl border border-border-subtle object-contain"
-                />
-              )}
-              <div className="flex justify-end">
-                <a
-                  href={previewFile.url}
-                  download={previewFile.name}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-primary-container text-white px-4 py-2 text-xs font-bold"
-                >
-                  <Download className="h-4 w-4" />
-                  Download
-                </a>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* PDF.js / Image Certificate Preview Modal (Q5) */}
+      <ProofDocumentViewer
+        open={Boolean(previewFile)}
+        onOpenChange={(o) => !o && setPreviewFile(null)}
+        fileName={previewFile?.name || 'Certificate'}
+        mimeType={previewFile?.mime}
+        url={previewFile?.url ?? null}
+      />
 
       {/* History Modal */}
       <Dialog open={Boolean(historySubId)} onOpenChange={(o) => !o && setHistorySubId(null)}>

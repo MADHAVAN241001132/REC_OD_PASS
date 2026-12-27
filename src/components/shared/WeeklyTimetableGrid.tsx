@@ -60,7 +60,7 @@ const SUBJECT_ACCENTS = [
 
 const CALENDAR_START_MIN = 8 * 60; // 08:00
 const CALENDAR_END_MIN = 17 * 60; // 17:00
-const PX_PER_MIN = 2.35;
+const PX_PER_MIN = 2.6;
 const CALENDAR_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
 function addDaysISO(isoDate: string, delta: number): string {
@@ -681,7 +681,7 @@ export function WeeklyTimetableGrid({
                   const sMin = toMinutes(period.start_time);
                   const eMin = Math.max(sMin + 25, toMinutes(period.end_time));
                   const topPx = Math.max(0, (sMin - CALENDAR_START_MIN) * PX_PER_MIN) + 2;
-                  const heightPx = Math.max(86, (eMin - sMin) * PX_PER_MIN - 4);
+                  const heightPx = Math.max(100, (eMin - sMin) * PX_PER_MIN - 4);
                   const stuMatches =
                     mode === 'student' ? getStudentMatches(period, selectedDayObj.dateISO) : [];
                   const staffMatches =
@@ -692,6 +692,25 @@ export function WeeklyTimetableGrid({
                     subjectLegend.get(period.subject_code || period.subject_id)?.accent ??
                     SUBJECT_ACCENTS[0]!;
                   const isLab = (period.session_type || '').toLowerCase() === 'lab';
+                  const groupBatchText =
+                    mode === 'student'
+                      ? [
+                          period.faculty_name || 'Faculty',
+                          period.teaching_group,
+                          period.student_group !== 'ALL' ? period.student_group : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')
+                      : [
+                          period.teaching_group ? `Group ${period.teaching_group}` : null,
+                          period.student_group && period.student_group !== 'ALL'
+                            ? period.student_group
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' • ') ||
+                        period.class_name ||
+                        'Class Session';
 
                   return (
                     <button
@@ -711,55 +730,51 @@ export function WeeklyTimetableGrid({
                               : '#FFFFFF',
                       }}
                       className={cn(
-                        'absolute left-2 right-2 z-10 text-left rounded-lg border border-border-subtle border-l-4 px-3 py-1.5 shadow-sm transition-all hover:shadow-md overflow-hidden flex flex-col justify-between',
+                        'absolute left-1.5 right-1.5 z-10 text-left rounded-lg border border-border-subtle border-l-4 px-2.5 py-1.5 shadow-sm transition-all hover:shadow-md overflow-hidden flex flex-col justify-between gap-0.5',
                         isCurrentPeriod && 'ring-1 ring-[#681B91]',
                       )}
                     >
-                      <div className="flex items-start justify-between gap-2 min-w-0">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-extrabold text-text-primary">
-                              {period.subject_code}
-                            </span>
-                            <span
-                              className="rounded px-1.5 py-0.2 text-[9px] font-bold uppercase"
-                              style={{
-                                backgroundColor: isLab ? '#681B91' : '#F3E8FA',
-                                color: isLab ? '#FFFFFF' : '#681B91',
-                              }}
-                            >
-                              {isLab ? 'LAB' : 'THEORY'}
-                            </span>
-                            <span className="text-[10px] text-text-muted">
-                              {formatTime12h(period.start_time)} – {formatTime12h(period.end_time)} ({formatDuration(period.start_time, period.end_time)})
-                            </span>
-                          </div>
-                          <div className="text-xs font-bold text-text-primary truncate">
-                            {period.subject_name}
-                          </div>
-                        </div>
-                        <div className="shrink-0">
-                          {stuMatches.length > 0 && <Badge variant="approved">Approved OD</Badge>}
-                          {staffMatches.length > 0 && (
-                            <Badge variant="pending">Approved OD ({staffMatches.length})</Badge>
-                          )}
-                        </div>
+                      {/* Row 1: Subject Code + THEORY/LAB */}
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="text-xs font-extrabold text-text-primary">
+                          {period.subject_code}
+                        </span>
+                        <span
+                          className="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase shrink-0"
+                          style={{
+                            backgroundColor: isLab ? '#681B91' : '#F3E8FA',
+                            color: isLab ? '#FFFFFF' : '#681B91',
+                          }}
+                        >
+                          {isLab ? 'LAB' : 'THEORY'}
+                        </span>
                       </div>
-                      <div className="text-[11px] font-medium text-text-secondary truncate pt-1 border-t border-border-subtle/50">
-                        {mode === 'student'
-                          ? [
-                              period.faculty_name || 'Faculty',
-                              period.teaching_group,
-                              period.student_group !== 'ALL' ? period.student_group : null,
-                            ]
-                              .filter(Boolean)
-                              .join(' • ')
-                          : [
-                              period.teaching_group,
-                              period.student_group !== 'ALL' ? period.student_group : null,
-                            ]
-                              .filter(Boolean)
-                              .join(' • ') || period.class_name}
+
+                      {/* Row 2: Complete Subject Name (natural wrap) */}
+                      <div className="text-[11.5px] font-bold text-text-primary leading-snug line-clamp-2">
+                        {period.subject_name}
+                      </div>
+
+                      {/* Row 3: Timing & Duration */}
+                      <div className="text-[10.5px] text-text-muted leading-tight">
+                        {formatTime12h(period.start_time)} – {formatTime12h(period.end_time)} ({formatDuration(period.start_time, period.end_time)})
+                      </div>
+
+                      {/* Row 4: Group/Batch + Approved OD */}
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-border-subtle/50 min-w-0">
+                        <span className="text-[10.5px] font-semibold text-text-secondary truncate">
+                          {groupBatchText}
+                        </span>
+                        {stuMatches.length > 0 && (
+                          <Badge variant="approved" className="shrink-0 text-[9.5px] px-2 py-0.5">
+                            Approved OD
+                          </Badge>
+                        )}
+                        {staffMatches.length > 0 && (
+                          <Badge variant="pending" className="shrink-0 text-[9.5px] px-2 py-0.5">
+                            Approved OD ({staffMatches.length})
+                          </Badge>
+                        )}
                       </div>
                     </button>
                   );

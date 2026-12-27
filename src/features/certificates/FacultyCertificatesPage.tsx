@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Archive,
   CheckCircle2,
   Cloud,
   Download,
@@ -13,6 +14,10 @@ import {
   RotateCcw,
   XCircle,
 } from 'lucide-react';
+import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
+import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import { exportRecordsToCsv, sanitizeSpreadsheetCell } from '@/utils/spreadsheet';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -55,7 +60,11 @@ interface CertRow {
     full_name?: string;
     section?: string;
     user_id?: string;
+    departments?: { name?: string } | null;
+    academic_years?: { label?: string } | null;
+    semesters?: { label?: string; semester_number?: number } | null;
   } | null;
+  responsible_profile?: { full_name?: string } | null;
   event_certificate_files?: Array<{
     id: string;
     file_slot: number;
@@ -84,6 +93,7 @@ export function FacultyCertificatesPage() {
   const [resubmitTarget, setResubmitTarget] = useState<CertRow | null>(null);
   const [resubmitRemarks, setResubmitRemarks] = useState('');
   const [historySubId, setHistorySubId] = useState<string | null>(null);
+  const [zipProgress, setZipProgress] = useState<string | null>(null);
 
   const driveConfigQuery = useQuery({
     queryKey: ['google-drive-config', user?.id],
@@ -107,7 +117,7 @@ export function FacultyCertificatesPage() {
       let q = supabase
         .from('event_certificate_submissions')
         .select(
-          '*, students(register_no, roll_no, full_name, section, user_id), event_certificate_files(*)',
+          '*, students(register_no, roll_no, full_name, section, user_id, departments(name), academic_years(label), semesters(label, semester_number)), responsible_profile:responsible_user_id(full_name), event_certificate_files(*)',
         )
         .order('updated_at', { ascending: false });
       if (!isEventHead) {
@@ -294,33 +304,93 @@ export function FacultyCertificatesPage() {
     setPreviewFile({ name, mime, url: data.signedUrl });
   }
 
-  async function handleExport(kind: 'pdf' | 'excel') {
+  function safePathSegment(val: string): string {
+    return val.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'Item';
+  }
+
+  async function handleExport(kind: 'pdf' | 'excel' | 'csv') {
+    if (kind === 'csv') {
+      exportRecordsToCsv(
+        'rec_certificate_report',
+        filteredCerts.map((c) => {
+          const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
+          return {
+            StudentName: c.students?.full_name || '-',
+            RegisterNumber: c.students?.register_no || '-',
+            RollNumber: c.students?.roll_no || '-',
+            Section: c.students?.section || '-',
+            Department: c.students?.departments?.name || 'Information Technology',
+            AcademicYear: c.students?.academic_years?.label || '2026-2027',
+            Semester: c.students?.semesters?.label || 'Semester 6',
+            EventName: c.event_name,
+            EventCategory: c.event_category || '-',
+            EventDate: c.event_date,
+            OrganizingFaculty: c.responsible_profile?.full_name || user?.full_name || 'Event Head',
+            ODPassID: c.od_pass_id || '-',
+            SubmissionDate: c.submitted_at ? c.submitted_at.slice(0, 10) : '-',
+            VerificationStatus: c.status,
+            DriveSyncStatus: c.drive_sync_status,
+            Remarks: c.remarks || '-',
+            Certificate1: files.find((f) => f.file_slot === 1)?.file_name || '-',
+            Certificate2: files.find((f) => f.file_slot === 2)?.file_name || '-',
+            Certificate3: files.find((f) => f.file_slot === 3)?.file_name || '-',
+          };
+        }),
+      );
+      return;
+    }
+
     const columns = [
-      { key: 'reg', header: 'Register No', isTextId: true },
       { key: 'name', header: 'Student Name' },
+      { key: 'reg', header: 'Register No', isTextId: true },
+      { key: 'roll', header: 'Roll No', isTextId: true },
       { key: 'sec', header: 'Section' },
+      { key: 'dept', header: 'Department' },
+      { key: 'ay', header: 'Academic Year' },
+      { key: 'sem', header: 'Semester' },
       { key: 'event', header: 'Event Name' },
       { key: 'cat', header: 'Category' },
       { key: 'date', header: 'Event Date' },
-      { key: 'status', header: 'Status' },
+      { key: 'org', header: 'Organizing Faculty' },
+      { key: 'pass', header: 'OD Pass ID', isTextId: true },
+      { key: 'sub_date', header: 'Submission Date' },
+      { key: 'status', header: 'Verification Status' },
       { key: 'drive', header: 'Drive Sync' },
+      { key: 'remarks', header: 'Event Head Remarks' },
+      { key: 'c1', header: 'Certificate 1' },
+      { key: 'c2', header: 'Certificate 2' },
+      { key: 'c3', header: 'Certificate 3' },
     ];
-    const rows = filteredCerts.map((c) => ({
-      reg: c.students?.register_no || c.students?.roll_no || '-',
-      name: c.students?.full_name || '-',
-      sec: c.students?.section || '-',
-      event: c.event_name,
-      cat: c.event_category || '-',
-      date: c.event_date,
-      status: c.status,
-      drive: c.drive_sync_status,
-    }));
+    const rows = filteredCerts.map((c) => {
+      const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
+      return {
+        name: c.students?.full_name || '-',
+        reg: c.students?.register_no || c.students?.roll_no || '-',
+        roll: c.students?.roll_no || '-',
+        sec: c.students?.section || '-',
+        dept: c.students?.departments?.name || 'Information Technology',
+        ay: c.students?.academic_years?.label || '2026–2027',
+        sem: c.students?.semesters?.label || 'Semester 6',
+        event: c.event_name,
+        cat: c.event_category || '-',
+        date: c.event_date,
+        org: c.responsible_profile?.full_name || user?.full_name || 'Event Head',
+        pass: c.od_pass_id || '-',
+        sub_date: c.submitted_at ? c.submitted_at.slice(0, 10) : '-',
+        status: c.status,
+        drive: c.drive_sync_status,
+        remarks: c.remarks || '-',
+        c1: files.find((f) => f.file_slot === 1)?.file_name || '-',
+        c2: files.find((f) => f.file_slot === 2)?.file_name || '-',
+        c3: files.find((f) => f.file_slot === 3)?.file_name || '-',
+      };
+    });
     const exportOpts = {
       reportTitle: 'Post-Event Certificates Report',
       filename: kind === 'excel' ? 'event_certificates_report.xlsx' : 'event_certificates_report.pdf',
       context: {
-        role: user?.role || 'faculty',
-        generatedBy: user?.full_name || 'Faculty',
+        role: user?.role || 'event_head',
+        generatedBy: user?.full_name || 'Event Head',
         department: 'Information Technology',
         reportingPeriod: 'Semester 6 (2026–2027)',
         totalRecords: rows.length,
@@ -335,6 +405,134 @@ export function FacultyCertificatesPage() {
       await exportUnifiedReportExcel(exportOpts);
     } else {
       await exportUnifiedReportPdf(exportOpts);
+    }
+  }
+
+  async function handleExportZip() {
+    if (!isEventHead) {
+      toast.error('Only authorized Event Heads can export certificate ZIP packages.');
+      return;
+    }
+    if (filteredCerts.length === 0) {
+      toast.error('No matching certificate records to export.');
+      return;
+    }
+
+    setZipProgress('Preparing ZIP package...');
+    try {
+      const zip = new JSZip();
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Certificate Report');
+      const summaryWs = wb.addWorksheet('Summary');
+
+      summaryWs.addRow(['Rajalakshmi Engineering College — Certificate Export Summary']);
+      summaryWs.addRow(['Generated By', user?.full_name || 'Event Head']);
+      summaryWs.addRow(['Total Matching Records', filteredCerts.length]);
+      summaryWs.addRow(['Verified', filteredCerts.filter((c) => c.status === 'verified').length]);
+      summaryWs.addRow(['Submitted', filteredCerts.filter((c) => c.status === 'submitted').length]);
+      summaryWs.addRow(['Resubmission Required', filteredCerts.filter((c) => c.status === 'resubmission_required').length]);
+      summaryWs.addRow(['Pending Upload', filteredCerts.filter((c) => c.status === 'pending_upload').length]);
+
+      ws.addRow(['Rajalakshmi Engineering College — Post-Event Certificate Report & Files']);
+      const headers = [
+        'Student Name', 'Register Number', 'Roll Number', 'Section', 'Department',
+        'Academic Year', 'Semester', 'Event Name', 'Category', 'Event Date',
+        'Organizing Faculty', 'OD Pass ID', 'Submission Date', 'Verification Status',
+        'Drive Sync', 'Remarks', 'Certificate 1', 'Certificate 2', 'Certificate 3',
+      ];
+      const headerRow = ws.addRow(headers);
+      headerRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF681B91' } };
+      });
+      ws.autoFilter = { from: 'A2', to: 'S2' };
+
+      const failedDownloads: string[] = [];
+      let processed = 0;
+
+      for (const c of filteredCerts) {
+        processed++;
+        setZipProgress(`Packaging ${processed}/${filteredCerts.length}...`);
+
+        const ay = safePathSegment(c.students?.academic_years?.label || '2026-2027');
+        const sem = safePathSegment(c.students?.semesters?.label || 'Semester_6');
+        const evSuffix = c.event_id ? `_${String(c.event_id).slice(0, 6)}` : `_${String(c.id).slice(0, 6)}`;
+        const evFolder = safePathSegment(`${c.event_name}_${c.event_date}${evSuffix}`);
+        const stuFolder = safePathSegment(
+          `${c.students?.register_no || c.students?.roll_no || 'STUDENT'}_${c.students?.full_name || 'Student'}`,
+        );
+
+        const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
+        const relPaths: Record<number, string> = {};
+
+        for (const f of files) {
+          const { data: blob, error: dlErr } = await supabase.storage
+            .from('event-certificates')
+            .download(f.storage_path);
+          if (dlErr || !blob) {
+            failedDownloads.push(`${c.students?.register_no || c.id} Slot ${f.file_slot}: ${dlErr?.message || 'Download failed'}`);
+            continue;
+          }
+          const ext = f.file_name.split('.').pop()?.toLowerCase() || 'pdf';
+          const fileName = `Certificate_${String(f.file_slot).padStart(2, '0')}.${ext}`;
+          const relPath = `Certificates/${ay}/${sem}/${evFolder}/${stuFolder}/${fileName}`;
+          zip.file(relPath, await blob.arrayBuffer());
+          relPaths[f.file_slot] = relPath;
+        }
+
+        const row = ws.addRow([
+          sanitizeSpreadsheetCell(c.students?.full_name || '-'),
+          String(c.students?.register_no || '-'),
+          String(c.students?.roll_no || '-'),
+          c.students?.section || '-',
+          c.students?.departments?.name || 'Information Technology',
+          c.students?.academic_years?.label || '2026-2027',
+          c.students?.semesters?.label || 'Semester 6',
+          sanitizeSpreadsheetCell(c.event_name),
+          c.event_category || '-',
+          c.event_date,
+          sanitizeSpreadsheetCell(c.responsible_profile?.full_name || user?.full_name || 'Event Head'),
+          String(c.od_pass_id || '-'),
+          c.submitted_at ? c.submitted_at.slice(0, 10) : '-',
+          c.status,
+          c.drive_sync_status,
+          sanitizeSpreadsheetCell(c.remarks || '-'),
+          relPaths[1] ? { text: 'Open Certificate 01', hyperlink: relPaths[1] } : '-',
+          relPaths[2] ? { text: 'Open Certificate 02', hyperlink: relPaths[2] } : '-',
+          relPaths[3] ? { text: 'Open Certificate 03', hyperlink: relPaths[3] } : '-',
+        ]);
+        row.getCell(2).numFmt = '@';
+        row.getCell(3).numFmt = '@';
+        row.getCell(12).numFmt = '@';
+      }
+
+      ws.columns.forEach((col) => {
+        col.width = 22;
+      });
+
+      const xlsxBuf = await wb.xlsx.writeBuffer();
+      zip.file('Certificate_Report.xlsx', xlsxBuf);
+
+      setZipProgress('Compressing ZIP...');
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'REC_Certificate_Report.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      if (failedDownloads.length > 0) {
+        toast.warning(`ZIP exported with ${failedDownloads.length} missing file(s): ${failedDownloads[0]}`);
+      } else {
+        toast.success('Downloaded REC_Certificate_Report.zip with Excel & original certificates.');
+      }
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setZipProgress(null);
     }
   }
 
@@ -435,14 +633,22 @@ export function FacultyCertificatesPage() {
             }
           />
         </div>
-        <div className="flex items-center gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={() => handleExport('excel')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => void handleExport('csv')}>
+            <Download className="h-4 w-4" />
+            CSV
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => void handleExport('excel')}>
             <FileSpreadsheet className="h-4 w-4" />
             Excel
           </Button>
-          <Button type="button" size="sm" onClick={() => handleExport('pdf')}>
+          <Button type="button" size="sm" variant="outline" onClick={() => void handleExport('pdf')}>
             <FileText className="h-4 w-4" />
             PDF
+          </Button>
+          <Button type="button" size="sm" disabled={Boolean(zipProgress)} onClick={() => void handleExportZip()}>
+            <Archive className="h-4 w-4" />
+            {zipProgress || 'Download Report & Certificates (ZIP)'}
           </Button>
         </div>
       </div>
@@ -577,36 +783,14 @@ export function FacultyCertificatesPage() {
         </div>
       )}
 
-      {/* Preview Modal */}
-      <Dialog open={Boolean(previewFile)} onOpenChange={(o) => !o && setPreviewFile(null)}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{previewFile?.name}</DialogTitle>
-            <DialogDescription>Certificate Preview</DialogDescription>
-          </DialogHeader>
-          {previewFile && (
-            <div className="space-y-3">
-              {previewFile.mime === 'application/pdf' ? (
-                <iframe src={previewFile.url} title={previewFile.name} className="w-full h-[65vh] rounded-xl border" />
-              ) : (
-                <img src={previewFile.url} alt={previewFile.name} className="max-h-[65vh] mx-auto rounded-xl border object-contain" />
-              )}
-              <div className="flex justify-end">
-                <a
-                  href={previewFile.url}
-                  download={previewFile.name}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-primary-container text-white px-4 py-2 text-xs font-bold"
-                >
-                  <Download className="h-4 w-4" />
-                  Download
-                </a>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* PDF.js / Image Certificate Preview Modal (Q5) */}
+      <ProofDocumentViewer
+        open={Boolean(previewFile)}
+        onOpenChange={(o) => !o && setPreviewFile(null)}
+        fileName={previewFile?.name || 'Certificate'}
+        mimeType={previewFile?.mime}
+        url={previewFile?.url ?? null}
+      />
 
       {/* Resubmission Modal */}
       <Dialog open={Boolean(resubmitTarget)} onOpenChange={(o) => !o && setResubmitTarget(null)}>

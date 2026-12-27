@@ -105,6 +105,10 @@ import { VerifyPassPage } from '@/features/verification/VerifyPassPage';
 import { NotificationsPage } from '@/features/notifications/NotificationsPage';
 import { HelpSupportPage } from '@/features/support/HelpSupportPage';
 import { AdminSupportPage } from '@/features/admin/AdminSupportPage';
+import { MaintenanceScreen } from '@/features/admin/MaintenanceControlCentre';
+import { useAuth } from '@/contexts/AuthContext';
+import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
+import { useEffect, useState, useCallback } from 'react';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -116,11 +120,67 @@ const queryClient = new QueryClient({
   },
 });
 
+function MaintenanceGate({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const [status, setStatus] = useState<{
+    is_enabled: boolean;
+    active: boolean;
+    allowed: boolean;
+    is_admin: boolean;
+    mode: 'immediate' | 'scheduled' | 'emergency';
+    title: string;
+    message: string;
+    start_at: string | null;
+    end_at: string | null;
+    auto_deactivate: boolean;
+    allowlist_count: number;
+  } | null>(null);
+
+  const checkStatus = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    try {
+      const { data } = await supabase.rpc('get_maintenance_status');
+      if (data) setStatus(data as typeof status);
+    } catch {
+      // Keep operational if status check fails transiently
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkStatus();
+  }, [checkStatus, user?.id]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    const ch = supabase
+      .channel('maintenance-gate-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance_settings' }, () => {
+        void checkStatus();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance_allowlist' }, () => {
+        void checkStatus();
+      })
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(ch);
+    };
+  }, [checkStatus]);
+
+  const path = typeof window !== 'undefined' ? window.location.pathname : '';
+  const isPublicBypass = path === '/login' || path.startsWith('/verify/');
+
+  if (status?.active && !status.allowed && !status.is_admin && !isPublicBypass && user) {
+    return <MaintenanceScreen status={status} onRetry={() => void checkStatus()} />;
+  }
+  return <>{children}</>;
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <RealtimeSyncProvider>
+          <MaintenanceGate>
           <BrowserRouter>
           <Routes>
             {/* Public routes */}
@@ -271,6 +331,7 @@ export function App() {
           </Routes>
         </BrowserRouter>
         <Toaster position="top-right" richColors closeButton />
+          </MaintenanceGate>
         </RealtimeSyncProvider>
       </AuthProvider>
     </QueryClientProvider>

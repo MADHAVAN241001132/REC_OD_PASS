@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { CardSkeleton, ErrorStateCard } from '@/components/shared/cards';
 import { InstallAppSection } from '@/components/shared/PwaInstallPrompt';
+import { MaintenanceControlPanel } from '@/features/admin/MaintenanceControlCentre';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage, formatDateTimeIST } from '@/lib/utils';
 
@@ -414,7 +415,10 @@ export function SystemSettingsPage() {
               </div>
             </section>
 
-            {/* 5. Application Installation (PWA) */}
+            {/* 5. Maintenance Control Centre (Q4) */}
+            <MaintenanceControlPanel />
+
+            {/* 6. Application Installation (PWA) */}
             <InstallAppSection />
 
             {/* 6. Configuration Audit History */}
