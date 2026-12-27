@@ -45,6 +45,7 @@ import { QrScannerCard } from '@/features/verification/QrScannerCard';
 import { WeeklyTimetableGrid } from '@/components/shared/WeeklyTimetableGrid';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { exportRecordsToCsv } from '@/utils/spreadsheet';
+import { exportUnifiedReportExcel, exportUnifiedReportPdf } from '@/utils/exportEngine';
 import {
   fetchFacultyOdNotifications,
   fetchFacultyTimetableApprovedOds,
@@ -622,10 +623,18 @@ export function FacultyClassSummaryPage() {
   const [periodNum, setPeriodNum] = useState(searchParams.get('period') ?? '');
 
   const facQuery = useFacultyProfile(user?.id);
+  const facultyId = facQuery.data?.id;
+
   const ttQuery = useQuery({
-    queryKey: ['faculty-tt-subjects', facQuery.data?.id],
-    enabled: Boolean(facQuery.data?.id && isSupabaseConfigured),
-    queryFn: () => fetchTimetablePeriods({ facultyId: facQuery.data!.id }),
+    queryKey: ['faculty-tt-subjects', facultyId],
+    enabled: Boolean(facultyId && isSupabaseConfigured),
+    queryFn: () => fetchTimetablePeriods({ facultyId: facultyId! }),
+  });
+
+  const approvedOdsQuery = useQuery({
+    queryKey: ['faculty-timetable-approved-ods', facultyId],
+    enabled: Boolean(facultyId && isSupabaseConfigured),
+    queryFn: () => fetchFacultyTimetableApprovedOds(facultyId!),
   });
 
   const assignedSubjects = useMemo(() => {
@@ -638,66 +647,149 @@ export function FacultyClassSummaryPage() {
     return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code));
   }, [ttQuery.data]);
 
-  const summaryQuery = useQuery({
-    queryKey: ['faculty-class-summary', date, periodNum],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc('get_faculty_class_summary', {
-        p_date: date,
-        p_period_number: periodNum ? Number(periodNum) : null,
-      });
-      if (error) throw error;
-      return (data ?? []) as Array<{
-        faculty_od_notification_id: string;
-        period_number: number;
-        period_start: string;
-        period_end: string;
-        overlap_start: string;
-        overlap_end: string;
-        subject_code: string;
-        subject_name: string;
-        class_name: string;
-        student_id: string;
-        student_name: string;
-        roll_no: string;
-        od_type: string;
-        event_or_activity_name: string;
-        pass_id: string;
-        validity: string;
-      }>;
-    },
-  });
+  const targetDayOfWeek = useMemo(() => {
+    if (!date) return null;
+    const d = new Date(`${date}T12:00:00+05:30`);
+    if (Number.isNaN(d.getTime())) return null;
+    const jsDay = d.getDay();
+    return jsDay === 0 ? 7 : jsDay;
+  }, [date]);
+
+  const dateMatchedRows = useMemo(() => {
+    const rows = approvedOdsQuery.data ?? [];
+    return rows.filter((o) => {
+      if (date && (o.od_start_date > date || o.od_end_date < date)) return false;
+      if (targetDayOfWeek !== null && o.day_of_week !== targetDayOfWeek) return false;
+      if (periodNum && o.period_number !== Number(periodNum)) return false;
+      return true;
+    });
+  }, [approvedOdsQuery.data, date, targetDayOfWeek, periodNum]);
 
   const classOptions = useMemo(
     () =>
-      Array.from(new Set((summaryQuery.data ?? []).map((r) => r.class_name).filter(Boolean))).sort(),
-    [summaryQuery.data],
+      Array.from(
+        new Set(dateMatchedRows.map((r) => r.class_name || `Sec ${r.section}`).filter(Boolean)),
+      ).sort(),
+    [dateMatchedRows],
   );
 
   const filteredRows = useMemo(() => {
     const q = filters.search.trim().toLowerCase();
-    return (summaryQuery.data ?? []).filter((r) => {
-      if (subjectFilter && r.subject_code !== subjectFilter) return false;
-      if (classFilter && r.class_name !== classFilter) return false;
-      if (
-        q &&
-        !r.student_name.toLowerCase().includes(q) &&
-        !r.roll_no.toLowerCase().includes(q) &&
-        !r.subject_code.toLowerCase().includes(q) &&
-        !r.subject_name.toLowerCase().includes(q) &&
-        !r.pass_id.toLowerCase().includes(q) &&
-        !r.event_or_activity_name.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [summaryQuery.data, filters.search, subjectFilter, classFilter]);
+    return dateMatchedRows
+      .filter((r) => {
+        if (subjectFilter && r.subject_code !== subjectFilter) return false;
+        const clsLabel = r.class_name || `Sec ${r.section}`;
+        if (classFilter && clsLabel !== classFilter) return false;
+        if (
+          q &&
+          !r.student_name.toLowerCase().includes(q) &&
+          !(r.register_number || '').toLowerCase().includes(q) &&
+          !(r.roll_no || '').toLowerCase().includes(q) &&
+          !r.subject_code.toLowerCase().includes(q) &&
+          !r.subject_name.toLowerCase().includes(q) &&
+          !(r.pass_id || '').toLowerCase().includes(q) &&
+          !(r.event_or_reason || '').toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.period_number - b.period_number || (a.roll_no || '').localeCompare(b.roll_no || ''));
+  }, [dateMatchedRows, filters.search, subjectFilter, classFilter]);
 
   const uniqueStudents = useMemo(
     () => new Set(filteredRows.map((r) => r.student_id)).size,
     [filteredRows],
   );
+
+  const handleFiltersChange = (next: FilterState) => {
+    setFilters(next);
+    const isCleared =
+      !next.search &&
+      !next.department &&
+      !next.odType &&
+      next.statuses.length === 0 &&
+      !next.fromDate &&
+      !next.toDate;
+    if (isCleared && filters.search) {
+      setSubjectFilter('');
+      setClassFilter('');
+      setPeriodNum('');
+    }
+  };
+
+  const handleExport = async (kind: 'csv' | 'excel' | 'pdf') => {
+    if (filteredRows.length === 0) return;
+    if (kind === 'csv') {
+      exportRecordsToCsv(
+        `faculty_class_summary_${date}.csv`,
+        filteredRows.map((r) => ({
+          register_number: r.register_number,
+          roll_no: r.roll_no,
+          student_name: r.student_name,
+          section: r.section,
+          group_batch: r.teaching_group,
+          period: `P${r.period_number} (${formatTime12h(r.session_start_time)} - ${formatTime12h(r.session_end_time)})`,
+          subject: `${r.subject_code} - ${r.subject_name}`,
+          od_reason: r.event_or_reason,
+          pass_id: r.pass_id,
+          status: 'HOD Approved',
+        })),
+      );
+      return;
+    }
+
+    const columns = [
+      { key: 'reg', header: 'Register No', isTextId: true },
+      { key: 'name', header: 'Student Name' },
+      { key: 'sec', header: 'Section' },
+      { key: 'grp', header: 'Group / Batch' },
+      { key: 'sub', header: 'Subject' },
+      { key: 'timing', header: 'Session Timing' },
+      { key: 'reason', header: 'OD Reason / Event' },
+      { key: 'pass', header: 'OD Pass ID', isTextId: true },
+      { key: 'status', header: 'Approval Status' },
+    ];
+    const rows = filteredRows.map((r) => ({
+      reg: r.register_number || r.roll_no,
+      name: r.student_name,
+      sec: r.section || r.class_name,
+      grp: r.teaching_group || 'ALL',
+      sub: `${r.subject_code} — ${r.subject_name}`,
+      timing: `P${r.period_number} (${formatTime12h(r.session_start_time)} – ${formatTime12h(r.session_end_time)})`,
+      reason: r.event_or_reason,
+      pass: r.pass_id,
+      status: 'HOD Approved',
+    }));
+
+    const opts = {
+      reportTitle: `Class Summary & Student OD Attendance (${date})`,
+      filename: `faculty_class_summary_${date}.${kind === 'excel' ? 'xlsx' : 'pdf'}`,
+      context: {
+        role: 'faculty' as const,
+        generatedBy: user?.full_name || 'Faculty',
+        department: 'Information Technology',
+        reportingPeriod: date,
+        appliedFilters: [
+          `Date=${date}`,
+          subjectFilter ? `Subject=${subjectFilter}` : null,
+          classFilter ? `Class=${classFilter}` : null,
+          periodNum ? `Period=P${periodNum}` : null,
+        ]
+          .filter(Boolean)
+          .join(', '),
+        totalRecords: rows.length,
+      },
+      columns,
+      rows,
+    };
+
+    if (kind === 'excel') {
+      await exportUnifiedReportExcel(opts);
+    } else {
+      await exportUnifiedReportPdf(opts);
+    }
+  };
 
   return (
     <AppShell
@@ -707,13 +799,13 @@ export function FacultyClassSummaryPage() {
       <div className="space-y-4">
         <AdvancedFilters
           value={filters}
-          onChange={setFilters}
+          onChange={handleFiltersChange}
           matchingCount={filteredRows.length}
           showDepartment={false}
           showStatus={false}
           showAcademicFilters={false}
           showOdFields={false}
-          placeholder="Search student, roll no, subject, event, pass ID..."
+          placeholder="Search student, register no, roll no, subject, event, pass ID..."
           extraContent={
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -741,7 +833,7 @@ export function FacultyClassSummaryPage() {
               />
               {classOptions.length > 0 && (
                 <SearchableSelect
-                  label="Class"
+                  label="Class / Section"
                   value={classFilter}
                   onChange={setClassFilter}
                   options={[
@@ -765,32 +857,33 @@ export function FacultyClassSummaryPage() {
             )}
           </div>
           {filteredRows.length > 0 && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                exportRecordsToCsv(
-                  `faculty_class_summary_${date}.csv`,
-                  filteredRows.map((r) => ({
-                    roll_no: r.roll_no,
-                    student_name: r.student_name,
-                    class_name: r.class_name,
-                    period: r.period_number,
-                    subject: `${r.subject_code} ${r.subject_name}`,
-                    pass_id: r.pass_id,
-                    validity: r.validity,
-                  })),
-                )
-              }
-            >
-              Export CSV
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => void handleExport('csv')}>
+                Export CSV
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => void handleExport('excel')}>
+                Export Excel
+              </Button>
+              <Button type="button" size="sm" onClick={() => void handleExport('pdf')}>
+                Export PDF
+              </Button>
+            </div>
           )}
         </div>
 
-        {summaryQuery.isLoading ? (
+        {facQuery.isLoading || approvedOdsQuery.isLoading ? (
           <CardSkeleton count={4} />
+        ) : facQuery.isError || approvedOdsQuery.isError ? (
+          <ErrorStateCard
+            message={extractErrorMessage(
+              facQuery.error || approvedOdsQuery.error,
+              'Unable to load approved OD attendance for your classes.',
+            )}
+            onRetry={() => {
+              void facQuery.refetch();
+              void approvedOdsQuery.refetch();
+            }}
+          />
         ) : filteredRows.length === 0 ? (
           <EmptyStateCard
             title="No students on OD for selected date/period"
@@ -800,17 +893,17 @@ export function FacultyClassSummaryPage() {
           <ResponsiveCardGrid variant="detail">
             {filteredRows.map((row) => (
               <div
-                key={row.faculty_od_notification_id}
+                key={`${row.class_timetable_id}-${row.od_record_id}`}
                 className="rounded-xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-text-primary">{row.student_name}</h4>
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-bold text-text-primary truncate">{row.student_name}</h4>
                     <p className="font-inter text-xs font-semibold text-primary-container">
-                      {row.roll_no} • {row.class_name}
+                      {row.register_number} • Sec {row.section} • Group {row.teaching_group || 'ALL'}
                     </p>
                   </div>
-                  <Badge variant="approved">
+                  <Badge variant="approved" className="shrink-0">
                     <CheckCircle2 className="h-3 w-3" />
                     {row.pass_id}
                   </Badge>
@@ -819,9 +912,12 @@ export function FacultyClassSummaryPage() {
                   P{row.period_number} • {row.subject_code} ({row.subject_name})
                 </p>
                 <p className="text-xs font-semibold text-primary">
-                  Overlap: {formatTime12h(row.overlap_start)} – {formatTime12h(row.overlap_end)}
+                  Session: {formatTime12h(row.session_start_time)} – {formatTime12h(row.session_end_time)} • OD: {formatTime12h(row.od_start_time)} – {formatTime12h(row.od_end_time)}
                 </p>
-                <p className="text-xs text-on-surface-variant">{row.event_or_activity_name}</p>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-on-surface-variant truncate">{row.event_or_reason}</span>
+                  <Badge variant="lavender" className="shrink-0">HOD Approved</Badge>
+                </div>
               </div>
             ))}
           </ResponsiveCardGrid>
