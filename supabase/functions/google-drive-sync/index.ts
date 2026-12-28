@@ -231,6 +231,68 @@ async function uploadOrReplaceFile(
   return { id: data.id as string, webViewLink: data.webViewLink as string | undefined };
 }
 
+async function upsertDefaultDriveConfig(
+  admin: ReturnType<typeof getServiceClient>,
+  ownerUserId: string,
+  fields: Record<string, unknown>,
+) {
+  const { data: existing } = await admin
+    .from('google_drive_configs')
+    .select('id')
+    .eq('owner_user_id', ownerUserId)
+    .is('event_id', null)
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (existing?.id) {
+    const { data, error } = await admin
+      .from('google_drive_configs')
+      .update({ ...fields, updated_at: new Date().toISOString() })
+      .eq('id', existing.id)
+      .select('*')
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  const { data, error } = await admin
+    .from('google_drive_configs')
+    .insert({ owner_user_id: ownerUserId, event_id: null, ...fields, updated_at: new Date().toISOString() })
+    .select('*')
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function resolveActiveDriveConfig(
+  admin: ReturnType<typeof getServiceClient>,
+  preferredOwnerId?: string | null,
+) {
+  if (preferredOwnerId) {
+    const { data: own } = await admin
+      .from('google_drive_configs')
+      .select('*')
+      .eq('owner_user_id', preferredOwnerId)
+      .eq('oauth_connected', true)
+      .is('event_id', null)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (own) return own;
+  }
+  const { data: dept } = await admin
+    .from('google_drive_configs')
+    .select('*')
+    .eq('oauth_connected', true)
+    .is('event_id', null)
+    .order('is_verified', { ascending: false })
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return dept;
+}
+
 async function syncSingleSubmission(
   admin: ReturnType<typeof getServiceClient>,
   submissionId: string,
@@ -244,16 +306,8 @@ async function syncSingleSubmission(
     .single();
   if (subErr || !sub) throw new Error('Certificate submission not found.');
 
-  const { data: cfg } = await admin
-    .from('google_drive_configs')
-    .select('*')
-    .eq('owner_user_id', sub.responsible_user_id || fallbackOwnerId)
-    .eq('is_verified', true)
-    .order('event_id', { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (!cfg || !cfg.folder_id) {
+  const cfg = await resolveActiveDriveConfig(admin, sub.responsible_user_id || fallbackOwnerId);
+  if (!cfg || !cfg.is_verified || !cfg.folder_id) {
     await admin
       .from('event_certificate_submissions')
       .update({ drive_sync_status: 'not_configured', drive_sync_error: 'No verified Google Drive folder configured.' })
@@ -419,20 +473,14 @@ Deno.serve(async (req) => {
       updated_at: new Date().toISOString(),
     });
 
-    await admin.from('google_drive_configs').upsert(
-      {
-        owner_user_id: stateRow.user_id,
-        event_id: null,
-        auth_mode: 'oauth',
-        oauth_connected: true,
-        google_email: userJson.email || null,
-        google_name: userJson.name || null,
-        google_picture: userJson.picture || null,
-        last_error: null,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'owner_user_id,event_id' },
-    );
+    await upsertDefaultDriveConfig(admin, stateRow.user_id, {
+      auth_mode: 'oauth',
+      oauth_connected: true,
+      google_email: userJson.email || null,
+      google_name: userJson.name || null,
+      google_picture: userJson.picture || null,
+      last_error: null,
+    });
 
     return Response.redirect(`${stateRow.return_to}?drive_oauth=connected`, 302);
   }
@@ -466,6 +514,20 @@ Deno.serve(async (req) => {
       .eq('user_id', callerId)
       .eq('is_active', true);
     const isAdminOrEH = Boolean(roles?.some((r) => ['admin', 'event_head'].includes(r.role)));
+
+    if (action === 'get_status') {
+      if (!isAdminOrEH) {
+        return new Response(JSON.stringify({ ok: false, error: 'Admin or Event Head role required.' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const cfg = await resolveActiveDriveConfig(admin, callerId);
+      return new Response(JSON.stringify({ ok: true, config: cfg || null }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     if (action === 'get_oauth_url') {
       if (!isAdminOrEH) {
@@ -540,7 +602,9 @@ Deno.serve(async (req) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      const token = await getOAuthAccessTokenForUser(admin, callerId);
+      const cfg = await resolveActiveDriveConfig(admin, callerId);
+      const tokenOwner = cfg?.owner_user_id || callerId;
+      const token = await getOAuthAccessTokenForUser(admin, tokenOwner);
       const q = `mimeType='application/vnd.google-apps.folder' and trashed=false`;
       const res = await fetch(
         `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&pageSize=50&orderBy=modifiedTime desc&fields=files(id,name,webViewLink)&supportsAllDrives=true&includeItemsFromAllDrives=true`,
@@ -569,7 +633,9 @@ Deno.serve(async (req) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      const token = await resolveDriveToken(admin, callerId, 'oauth');
+      const activeCfg = await resolveActiveDriveConfig(admin, callerId);
+      const targetOwnerId = activeCfg?.owner_user_id || callerId;
+      const token = await resolveDriveToken(admin, targetOwnerId, 'oauth');
       const metaRes = await fetch(
         `https://www.googleapis.com/drive/v3/files/${folderId}?fields=id,name,mimeType,webViewLink,capabilities(canAddChildren)&supportsAllDrives=true`,
         { headers: { Authorization: `Bearer ${token}` } },
@@ -589,25 +655,26 @@ Deno.serve(async (req) => {
       }
 
       const canonicalUrl = meta.webViewLink || `https://drive.google.com/drive/folders/${folderId}`;
-      await admin.from('google_drive_configs').upsert(
-        {
-          owner_user_id: callerId,
-          event_id: body.event_id || null,
-          folder_id: folderId,
-          folder_url: canonicalUrl,
-          folder_name: meta.name,
-          auth_mode: 'oauth',
-          oauth_connected: true,
-          is_verified: true,
-          last_verified_at: new Date().toISOString(),
-          last_error: null,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'owner_user_id,event_id' },
-      );
+      const savedCfg = await upsertDefaultDriveConfig(admin, targetOwnerId, {
+        folder_id: folderId,
+        folder_url: canonicalUrl,
+        folder_name: meta.name,
+        auth_mode: 'oauth',
+        oauth_connected: true,
+        is_verified: true,
+        last_verified_at: new Date().toISOString(),
+        last_error: null,
+      });
 
       return new Response(
-        JSON.stringify({ ok: true, configured: true, folder_id: folderId, folder_name: meta.name, folder_url: canonicalUrl }),
+        JSON.stringify({
+          ok: true,
+          configured: true,
+          folder_id: folderId,
+          folder_name: meta.name,
+          folder_url: canonicalUrl,
+          config: savedCfg,
+        }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
@@ -620,10 +687,13 @@ Deno.serve(async (req) => {
         });
       }
       const enabled = Boolean(body.enabled);
-      await admin
-        .from('google_drive_configs')
-        .update({ auto_sync_enabled: enabled, updated_at: new Date().toISOString() })
-        .eq('owner_user_id', callerId);
+      const activeCfg = await resolveActiveDriveConfig(admin, callerId);
+      if (activeCfg?.id) {
+        await admin
+          .from('google_drive_configs')
+          .update({ auto_sync_enabled: enabled, updated_at: new Date().toISOString() })
+          .eq('id', activeCfg.id);
+      }
       return new Response(JSON.stringify({ ok: true, auto_sync_enabled: enabled }), {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -637,19 +707,14 @@ Deno.serve(async (req) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      const { data: cfg } = await admin
-        .from('google_drive_configs')
-        .select('*')
-        .eq('owner_user_id', callerId)
-        .eq('is_verified', true)
-        .maybeSingle();
-      if (!cfg?.folder_id) {
+      const cfg = await resolveActiveDriveConfig(admin, callerId);
+      if (!cfg?.is_verified || !cfg?.folder_id) {
         return new Response(JSON.stringify({ ok: false, error: 'Select and verify a Drive folder first.' }), {
           status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      const token = await resolveDriveToken(admin, callerId, 'oauth');
+      const token = await resolveDriveToken(admin, cfg.owner_user_id, 'oauth');
       const rootId = await ensureFolder(token, 'REC IT - Event Certificates', cfg.folder_id);
       const testFolder = await ensureFolder(token, '_OAuth_Verification_Test', rootId);
       const dummyBytes = new TextEncoder().encode(

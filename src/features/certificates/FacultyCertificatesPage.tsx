@@ -169,6 +169,7 @@ export function FacultyCertificatesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [driveFolders, setDriveFolders] = useState<Array<{ id: string; name: string; webViewLink?: string }>>([]);
   const [driveBusy, setDriveBusy] = useState<string | null>(null);
+  const [changingFolder, setChangingFolder] = useState(false);
 
   useEffect(() => {
     const oauthState = searchParams.get('drive_oauth');
@@ -187,13 +188,26 @@ export function FacultyCertificatesPage() {
   const driveConfigQuery = useQuery({
     queryKey: ['google-drive-config', user?.id],
     enabled: Boolean(user?.id),
+    staleTime: 10_000,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data: fnData, error: fnErr } = await supabase.functions.invoke('google-drive-sync', {
+        body: { action: 'get_status' },
+      });
+      if (!fnErr && fnData?.ok) {
+        const cfg = fnData.config ?? null;
+        if (cfg?.folder_url) setDriveFolderUrl(cfg.folder_url);
+        return cfg;
+      }
+      const { data, error } = await supabase
         .from('google_drive_configs')
         .select('*')
-        .eq('owner_user_id', user!.id)
+        .eq('oauth_connected', true)
         .is('event_id', null)
+        .order('is_verified', { ascending: false })
+        .order('updated_at', { ascending: false })
+        .limit(1)
         .maybeSingle();
+      if (error) throw error;
       if (data?.folder_url) setDriveFolderUrl(data.folder_url);
       return data;
     },
@@ -501,6 +515,10 @@ export function FacultyCertificatesPage() {
         return;
       }
       toast.success(`Verified Google Drive folder: ${data.folder_name}`);
+      if (data.config) {
+        queryClient.setQueryData(['google-drive-config', user?.id], data.config);
+      }
+      setChangingFolder(false);
       await queryClient.invalidateQueries({ queryKey: ['google-drive-config'] });
     } catch (err) {
       toast.error(extractErrorMessage(err));
@@ -937,14 +955,25 @@ export function FacultyCertificatesPage() {
             <div>
               <h3 className="text-sm font-extrabold text-text-primary">Google Drive OAuth 2.0 Connection</h3>
               <p className="text-xs text-text-muted">
-                {driveConfigQuery.data?.oauth_connected
-                  ? `Connected as ${driveConfigQuery.data.google_name || ''} (${driveConfigQuery.data.google_email || 'Google Account'})`
-                  : 'Connect your Google Drive account to verify a destination folder and synchronize certificates.'}
+                {driveConfigQuery.isLoading
+                  ? 'Checking Google Drive connection status...'
+                  : driveConfigQuery.isError
+                    ? 'Unable to load Drive connection status. Please retry.'
+                    : driveConfigQuery.data?.oauth_connected
+                      ? `Connected as ${driveConfigQuery.data.google_name || 'Google Account'} (${driveConfigQuery.data.google_email || 'Authorized'})`
+                      : 'Connect your Google Drive account to verify a destination folder and synchronize certificates.'}
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {driveConfigQuery.data?.oauth_connected ? (
+            {driveConfigQuery.isLoading ? (
+              <Badge variant="muted">Checking...</Badge>
+            ) : driveConfigQuery.isError ? (
+              <Button type="button" size="sm" variant="outline" onClick={() => void driveConfigQuery.refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry Status
+              </Button>
+            ) : driveConfigQuery.data?.oauth_connected ? (
               <Badge variant="approved">Connected: {driveConfigQuery.data.google_email || 'OAuth Active'}</Badge>
             ) : (
               <Badge variant="muted">Not Connected</Badge>
@@ -952,19 +981,47 @@ export function FacultyCertificatesPage() {
             {driveConfigQuery.data?.is_verified ? (
               <Badge variant="lavender">
                 <FolderCheck className="h-3.5 w-3.5 mr-1" />
-                Folder: {driveConfigQuery.data.folder_name || 'Verified'}
+                Folder Verified: {driveConfigQuery.data.folder_name || 'Verified'}
               </Badge>
             ) : null}
           </div>
         </div>
 
+        {driveConfigQuery.data?.is_verified && driveConfigQuery.data?.folder_url && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <span className="font-bold text-emerald-900">Destination Folder: </span>
+              <span className="font-semibold text-emerald-800">{driveConfigQuery.data.folder_name}</span>
+              {driveConfigQuery.data.last_verified_at && (
+                <span className="text-emerald-700 ml-2">
+                  (Verified {new Date(driveConfigQuery.data.last_verified_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST)
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <a
+                href={driveConfigQuery.data.folder_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-primary hover:underline inline-flex items-center gap-1"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open Drive Folder
+              </a>
+              <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => setChangingFolder((v) => !v)}>
+                {changingFolder ? 'Cancel' : 'Change Folder'}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2">
-          {!driveConfigQuery.data?.oauth_connected ? (
+          {!driveConfigQuery.isLoading && !driveConfigQuery.isError && !driveConfigQuery.data?.oauth_connected ? (
             <Button type="button" size="sm" disabled={driveBusy === 'connect'} onClick={() => void handleConnectGoogleDrive()}>
               <Cloud className="h-4 w-4" />
               {driveBusy === 'connect' ? 'Redirecting...' : 'Connect Google Drive'}
             </Button>
-          ) : (
+          ) : driveConfigQuery.data?.oauth_connected ? (
             <>
               <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleConnectGoogleDrive()}>
                 Reconnect / Switch Account
@@ -979,7 +1036,7 @@ export function FacultyCertificatesPage() {
                 <input
                   type="checkbox"
                   checked={Boolean(driveConfigQuery.data?.auto_sync_enabled)}
-                  disabled={Boolean(driveBusy)}
+                  disabled={Boolean(driveBusy) || !driveConfigQuery.data?.is_verified}
                   onChange={(e) => void handleToggleAutoSync(e.target.checked)}
                   className="h-4 w-4 accent-primary"
                 />
@@ -991,15 +1048,15 @@ export function FacultyCertificatesPage() {
                     {driveBusy === 'dummy' ? 'Testing...' : 'Test Dummy Upload'}
                   </Button>
                   <Button type="button" size="sm" disabled={Boolean(driveBusy)} onClick={() => void handleBulkDriveSync('sync_all_pending')}>
-                    {driveBusy === 'sync_all_pending' ? 'Syncing...' : 'Sync Now'}
+                    {driveBusy === 'sync_all_pending' ? 'Syncing...' : 'Sync All Existing Certificates'}
                   </Button>
                   <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleBulkDriveSync('retry_failed')}>
-                    Retry Failed Uploads
+                    Retry Failed Synchronizations
                   </Button>
                 </>
               )}
             </>
-          )}
+          ) : null}
         </div>
 
         {driveFolders.length > 0 && (
@@ -1009,7 +1066,10 @@ export function FacultyCertificatesPage() {
               value=""
               onChange={(e) => {
                 const f = driveFolders.find((x) => x.id === e.target.value);
-                if (f) setDriveFolderUrl(f.webViewLink || `https://drive.google.com/drive/folders/${f.id}`);
+                if (f) {
+                  setDriveFolderUrl(f.webViewLink || `https://drive.google.com/drive/folders/${f.id}`);
+                  setChangingFolder(true);
+                }
               }}
               className="h-9 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold min-w-[240px]"
             >
@@ -1021,7 +1081,7 @@ export function FacultyCertificatesPage() {
           </div>
         )}
 
-        {driveConfigQuery.data?.oauth_connected && (
+        {driveConfigQuery.data?.oauth_connected && (!driveConfigQuery.data?.is_verified || changingFolder) && (
           <form onSubmit={handleVerifyDriveFolder} className="flex flex-wrap items-end gap-2 pt-1">
             <div className="flex-1 min-w-[240px]">
               <Label htmlFor="drive-folder-url" className="text-xs">Destination Google Drive Folder URL or ID</Label>
@@ -1034,7 +1094,7 @@ export function FacultyCertificatesPage() {
             </div>
             <Button type="submit" size="sm" disabled={verifyingDrive}>
               {verifyingDrive ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FolderCheck className="h-4 w-4" />}
-              {verifyingDrive ? 'Verifying...' : driveConfigQuery.data?.is_verified ? 'Change / Verify Folder' : 'Verify Folder Access'}
+              {verifyingDrive ? 'Verifying...' : 'Verify Folder Access'}
             </Button>
           </form>
         )}
