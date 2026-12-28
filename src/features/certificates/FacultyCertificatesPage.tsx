@@ -23,7 +23,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { exportRecordsToCsv, sanitizeSpreadsheetCell } from '@/utils/spreadsheet';
-import { buildCombinedOfflineCertificatesPdf } from '@/utils/certificatePdfExport';
+import { buildOfflineEmbeddedCertificatesPdf } from '@/utils/certificatePdfExport';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -524,7 +524,8 @@ export function FacultyCertificatesPage() {
         if (f3) rowLinks.c3 = `https://rec-od-pass.vercel.app/certificates/view/${c.id}?slot=3`;
         cellLinks[idx] = rowLinks;
       }
-      const isPdfMode = kind === 'pdf_online' || kind === 'pdf_combined';
+      const isPdfOnline = kind === 'pdf_online';
+      const isPdfOffline = kind === 'pdf_combined';
       return {
         name: c.students?.full_name || '-',
         reg: c.students?.register_no || c.students?.roll_no || '-',
@@ -539,12 +540,12 @@ export function FacultyCertificatesPage() {
         org: c.responsible_profile?.full_name || user?.full_name || 'Event Head',
         pass: c.od_pass_id || '-',
         sub_date: c.submitted_at ? c.submitted_at.slice(0, 10) : '-',
-        status: c.status,
+        status: normalizeCertStatus(c.status),
         drive: c.drive_sync_status,
         remarks: c.remarks || '-',
-        c1: f1 ? (isPdfMode ? 'Open Cert 1' : f1.file_name) : 'Not Uploaded',
-        c2: f2 ? (isPdfMode ? 'Open Cert 2' : f2.file_name) : 'Not Uploaded',
-        c3: f3 ? (isPdfMode ? 'Open Cert 3' : f3.file_name) : 'Not Uploaded',
+        c1: f1 ? (isPdfOffline ? 'View Certificate' : isPdfOnline ? 'Open Cert 1' : f1.file_name) : 'Not Uploaded',
+        c2: f2 ? (isPdfOffline ? 'View Certificate' : isPdfOnline ? 'Open Cert 2' : f2.file_name) : 'Not Uploaded',
+        c3: f3 ? (isPdfOffline ? 'View Certificate' : isPdfOnline ? 'Open Cert 3' : f3.file_name) : 'Not Uploaded',
       };
     });
 
@@ -564,11 +565,12 @@ export function FacultyCertificatesPage() {
         kind === 'excel'
           ? 'event_certificates_report.xlsx'
           : kind === 'pdf_combined'
-            ? 'event_certificates_combined_offline.pdf'
+            ? 'event_certificates_offline_embedded.pdf'
             : 'event_certificates_report.pdf',
       orientation: (kind === 'pdf_online' || kind === 'pdf_combined' ? 'landscape' : 'portrait') as
         | 'landscape'
         | 'portrait',
+      paperSize: (kind === 'pdf_online' || kind === 'pdf_combined' ? 'a3' : 'a4') as 'a3' | 'a4',
       context: {
         role: user?.role || 'event_head',
         generatedBy: user?.full_name || 'Event Head',
@@ -590,8 +592,8 @@ export function FacultyCertificatesPage() {
       ...(kind === 'pdf_online' ? { cellLinks } : {}),
       ...(kind === 'pdf_combined'
         ? {
-            customPdfBuilder: (studioOpts: Parameters<typeof buildCombinedOfflineCertificatesPdf>[0]) =>
-              buildCombinedOfflineCertificatesPdf(studioOpts, attachments, (msg) => setZipProgress(msg)).finally(() =>
+            customPdfBuilder: (studioOpts: Parameters<typeof buildOfflineEmbeddedCertificatesPdf>[0]) =>
+              buildOfflineEmbeddedCertificatesPdf(studioOpts, attachments, (msg) => setZipProgress(msg)).finally(() =>
                 setZipProgress(null),
               ),
           }
@@ -1140,7 +1142,7 @@ export function FacultyCertificatesPage() {
           </Button>
           <Button type="button" size="sm" variant="outline" disabled={Boolean(zipProgress)} onClick={() => void handleExport('pdf_combined')}>
             <FileText className="h-4 w-4" />
-            {zipProgress || 'Combined Offline PDF'}
+            {zipProgress || 'Offline PDF with Embedded Certificates'}
           </Button>
           <Button type="button" size="sm" disabled={Boolean(zipProgress)} onClick={() => void handleExportZip()}>
             <Archive className="h-4 w-4" />

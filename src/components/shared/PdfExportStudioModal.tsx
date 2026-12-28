@@ -42,9 +42,13 @@ export function PdfExportStudioModal() {
       for (const col of incoming.columns) {
         defaults[col.key] = true;
       }
+      const autoOrientation =
+        incoming.orientation ?? (incoming.columns.length > 7 ? 'landscape' : 'portrait');
+      const autoPaper =
+        incoming.paperSize ?? (incoming.columns.length > 13 ? 'a3' : 'a4');
       setOpts(incoming);
-      setOrientation('portrait');
-      setPaperSize('a4');
+      setOrientation(autoOrientation);
+      setPaperSize(autoPaper);
       setSelectedKeys(defaults);
       setPreviewOpen(false);
       setPreviewBytes(null);
@@ -64,8 +68,8 @@ export function PdfExportStudioModal() {
 
   const handleReset = () => {
     if (!opts) return;
-    setOrientation('portrait');
-    setPaperSize('a4');
+    setOrientation(opts.orientation ?? (opts.columns.length > 7 ? 'landscape' : 'portrait'));
+    setPaperSize(opts.paperSize ?? (opts.columns.length > 13 ? 'a3' : 'a4'));
     const all: Record<string, boolean> = {};
     for (const c of opts.columns) all[c.key] = true;
     setSelectedKeys(all);

@@ -113,11 +113,11 @@ export function CertificateCompliancePoliciesPanel() {
   });
 
   const categoriesQuery = useQuery({
-    queryKey: ['od-categories'],
+    queryKey: ['od-category-names'],
     queryFn: async () => {
       const { data, error } = await supabase.from('od_categories').select('name').order('display_order');
       if (error) throw error;
-      return (data ?? []).map((c) => c.name);
+      return (data ?? []).map((c) => String(c.name));
     },
   });
 
@@ -263,7 +263,10 @@ export function CertificateCompliancePoliciesPanel() {
           B. Category Compliance (Checked = Certificate Mandatory; Unchecked = Auto-Exempt)
         </p>
         <div className="flex flex-wrap gap-1.5">
-          {(categoriesQuery.data ?? []).map((cat) => {
+          {(categoriesQuery.data ?? [])
+            .map((raw) => (typeof raw === 'string' ? raw : String((raw as { name?: string })?.name || '')))
+            .filter(Boolean)
+            .map((cat) => {
             const isExempt = form.cert_auto_exempt_categories.includes(cat.toLowerCase());
             const mandatory = !isExempt;
             return (

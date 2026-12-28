@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CheckCircle2, Lock, Plus, RotateCcw, Save, ShieldCheck } from 'lucide-react';
@@ -56,6 +56,30 @@ function parseBool(v: unknown, fallback: boolean): boolean {
   if (v === 'true') return true;
   if (v === 'false') return false;
   return fallback;
+}
+
+class SettingsSectionBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: '' };
+  static getDerivedStateFromError(err: Error) {
+    return { hasError: true, message: err?.message || 'Unexpected rendering error.' };
+  }
+  componentDidCatch(err: Error, info: ErrorInfo) {
+    console.error('[SystemSettings] Section render error:', err, info);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <ErrorStateCard
+          message={`Failed to render settings section: ${this.state.message}`}
+          onRetry={() => this.setState({ hasError: false, message: '' })}
+        />
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export function SystemSettingsPage() {
@@ -396,7 +420,9 @@ export function SystemSettingsPage() {
             </section>
 
             {/* 4. Certificate Compliance & OD Eligibility Policies */}
-            <CertificateCompliancePoliciesPanel />
+            <SettingsSectionBoundary>
+              <CertificateCompliancePoliciesPanel />
+            </SettingsSectionBoundary>
 
             {/* 5. OD Category Management */}
             <section className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4">

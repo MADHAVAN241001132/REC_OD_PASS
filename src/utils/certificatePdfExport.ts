@@ -1,6 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { PDFArray, PDFDocument, PDFName, PDFString, StandardFonts, rgb } from 'pdf-lib';
+import { PDFArray, PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { supabase } from '@/integrations/supabase/client';
 import {
   REC_LOGO_ASPECT,
@@ -10,7 +10,7 @@ import {
   type UnifiedExportOptions,
 } from '@/utils/exportEngine';
 
-export interface CombinedCertAttachment {
+export interface EmbeddedCertAttachment {
   submissionId: string;
   studentName: string;
   registerNo: string;
@@ -38,151 +38,23 @@ interface RecordedCellRect {
 
 const MM_TO_PT = 72 / 25.4;
 
-function addInternalGoToAnnotation(
-  pdfDoc: PDFDocument,
-  sourcePageIndex: number,
-  rectPt: [number, number, number, number],
-  targetPageIndex: number,
-) {
-  const pages = pdfDoc.getPages();
-  const srcPage = pages[sourcePageIndex];
-  const tgtPage = pages[targetPageIndex];
-  if (!srcPage || !tgtPage) return;
-
-  const destArray = pdfDoc.context.obj([tgtPage.ref, PDFName.of('Fit')]);
-  const linkAnnot = pdfDoc.context.obj({
-    Type: 'Annot',
-    Subtype: 'Link',
-    Rect: rectPt,
-    Border: [0, 0, 0],
-    Dest: destArray,
-  });
-  const linkRef = pdfDoc.context.register(linkAnnot);
-  const existingAnnots = srcPage.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
-  if (existingAnnots) {
-    existingAnnots.push(linkRef);
-  } else {
-    srcPage.node.set(PDFName.of('Annots'), pdfDoc.context.obj([linkRef]));
-  }
+function cleanAttachmentName(passId: string, regNo: string, slot: number, origName: string): string {
+  const ext = origName.split('.').pop()?.toLowerCase() || 'pdf';
+  const safeExt = ['pdf', 'jpg', 'jpeg', 'png'].includes(ext) ? ext : 'pdf';
+  const basePass = (passId || regNo || 'CERT').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 28);
+  return `${basePass}_Cert_${String(slot).padStart(2, '0')}.${safeExt}`;
 }
 
-function addExternalUriAnnotation(
-  pdfDoc: PDFDocument,
-  sourcePageIndex: number,
-  rectPt: [number, number, number, number],
-  url: string,
-) {
-  const pages = pdfDoc.getPages();
-  const srcPage = pages[sourcePageIndex];
-  if (!srcPage) return;
-
-  const action = pdfDoc.context.obj({
-    Type: 'Action',
-    S: 'URI',
-    URI: PDFString.of(url),
-  });
-  const linkAnnot = pdfDoc.context.obj({
-    Type: 'Annot',
-    Subtype: 'Link',
-    Rect: rectPt,
-    Border: [0, 0, 0],
-    A: action,
-  });
-  const linkRef = pdfDoc.context.register(linkAnnot);
-  const existingAnnots = srcPage.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
-  if (existingAnnots) {
-    existingAnnots.push(linkRef);
-  } else {
-    srcPage.node.set(PDFName.of('Annots'), pdfDoc.context.obj([linkRef]));
-  }
-}
-
-function drawCertHeaderAndBackLink(
-  pdfDoc: PDFDocument,
-  pageIndex: number,
-  att: CombinedCertAttachment,
-  slot: number,
-  subPageLabel: string,
-  backReportPageIndex: number,
-  helveticaBold: Awaited<ReturnType<PDFDocument['embedFont']>>,
-  helvetica: Awaited<ReturnType<PDFDocument['embedFont']>>,
-) {
-  const page = pdfDoc.getPage(pageIndex);
-  const { width: pw, height: ph } = page.getSize();
-  const margin = 28;
-  const headerH = 42;
-  const headerY = ph - margin - headerH;
-
-  // Compact header bar outside certificate content
-  page.drawRectangle({
-    x: margin,
-    y: headerY,
-    width: pw - margin * 2,
-    height: headerH,
-    color: rgb(0.96, 0.93, 0.99),
-    borderColor: rgb(0.41, 0.11, 0.57),
-    borderWidth: 0.75,
-  });
-
-  // Gold accent strip
-  page.drawRectangle({
-    x: margin,
-    y: headerY,
-    width: pw - margin * 2,
-    height: 2,
-    color: rgb(0.85, 0.65, 0.13),
-  });
-
-  const maxTextW = pw - margin * 2 - 128;
-  const titleLine = `${att.studentName} (${att.registerNo})  |  Pass: ${att.odPassId || '-'}`;
-  const subLine = `${att.eventName} (${att.eventDate})  |  Certificate ${String(slot).padStart(2, '0')} ${subPageLabel}`;
-
-  page.drawText(titleLine.slice(0, Math.max(30, Math.floor(maxTextW / 5.2))), {
-    x: margin + 10,
-    y: headerY + 25,
-    size: 9.5,
-    font: helveticaBold,
-    color: rgb(0.3, 0, 0.44),
-  });
-  page.drawText(subLine.slice(0, Math.max(35, Math.floor(maxTextW / 4.4))), {
-    x: margin + 10,
-    y: headerY + 10,
-    size: 8,
-    font: helvetica,
-    color: rgb(0.25, 0.25, 0.25),
-  });
-
-  // Back to Report button on top-right
-  const btnW = 104;
-  const btnH = 22;
-  const btnX = pw - margin - btnW - 8;
-  const btnY = headerY + 10;
-  page.drawRectangle({
-    x: btnX,
-    y: btnY,
-    width: btnW,
-    height: btnH,
-    color: rgb(0.41, 0.11, 0.57),
-  });
-  page.drawText('<- Back to Report', {
-    x: btnX + 11,
-    y: btnY + 7,
-    size: 8.5,
-    font: helveticaBold,
-    color: rgb(1, 1, 1),
-  });
-  addInternalGoToAnnotation(pdfDoc, pageIndex, [btnX, btnY, btnX + btnW, btnY + btnH], backReportPageIndex);
-}
-
-export async function buildCombinedOfflineCertificatesPdf(
+export async function buildOfflineEmbeddedCertificatesPdf(
   opts: UnifiedExportOptions,
-  attachments: CombinedCertAttachment[],
+  attachments: EmbeddedCertAttachment[],
   onProgress?: (msg: string) => void,
-): Promise<{ blob: Blob; bytes: Uint8Array; filename: string }> {
+): Promise<{ blob: Blob; bytes: Uint8Array; filename: string; embeddedCount: number }> {
   const orientation = opts.orientation ?? 'landscape';
-  const paperSize = opts.paperSize ?? 'a4';
+  const paperSize = opts.paperSize ?? (opts.columns.length > 12 ? 'a3' : 'a4');
   const doc = new jsPDF({ orientation, unit: 'mm', format: paperSize });
   const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 12;
   const usableWidth = pageWidth - marginX * 2;
 
@@ -203,15 +75,19 @@ export async function buildCombinedOfflineCertificatesPdf(
   doc.setTextColor(120, 82, 0);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
-  doc.text(`PASSPROOF — ${opts.reportTitle.toUpperCase()} (COMBINED OFFLINE PDF)`, textX, 16.5);
+  doc.text(`PASSPROOF — ${opts.reportTitle.toUpperCase()} (OFFLINE EMBEDDED CERTIFICATES)`, textX, 16.5);
 
   doc.setFillColor(104, 27, 145);
   doc.rect(0, 24, pageWidth, 1.8, 'F');
   doc.setFillColor(218, 165, 32);
   doc.rect(0, 25.8, pageWidth, 0.8, 'F');
 
-  // Role metadata grid
+  // Role metadata grid + offline reader compatibility note
   const pairs = buildRoleMetaPairs(opts.context);
+  pairs.push([
+    'Offline Viewer',
+    'Open in Adobe Acrobat Reader or a desktop PDF reader (Attachments panel) to open embedded files offline.',
+  ]);
   const metaRows: string[][] = [];
   for (let i = 0; i < pairs.length; i += 2) {
     const left = pairs[i]!;
@@ -235,7 +111,7 @@ export async function buildCombinedOfflineCertificatesPdf(
 
   const nextY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 55) + 4;
 
-  // Smart column widths (no character-by-character wrapping)
+  // Smart column widths strictly bounded to usableWidth
   const colWidths = new Map<string, number>();
   for (const col of opts.columns) {
     colWidths.set(col.key, estimateColumnWidthMm(col, opts.rows));
@@ -243,17 +119,21 @@ export async function buildCombinedOfflineCertificatesPdf(
   const rawTotalWidth = opts.columns.reduce((s, c) => s + (colWidths.get(c.key) ?? 24), 0);
   const scale = rawTotalWidth > 0 ? usableWidth / rawTotalWidth : 1;
   const columnStyles: Record<number, { cellWidth: number }> = {};
+  let allocated = 0;
   opts.columns.forEach((c, idx) => {
     const baseW = colWidths.get(c.key) ?? 24;
-    columnStyles[idx] = {
-      cellWidth: Math.max(11, Number((baseW * scale).toFixed(2))),
-    };
+    const isLast = idx === opts.columns.length - 1;
+    const w = isLast
+      ? Math.max(8, Number((usableWidth - allocated).toFixed(2)))
+      : Math.max(8, Number((baseW * scale).toFixed(2)));
+    allocated += w;
+    columnStyles[idx] = { cellWidth: w };
   });
 
   const colCount = opts.columns.length;
-  const bodyFontSize = colCount <= 6 ? 7.8 : colCount <= 10 ? 7.0 : 6.2;
-  const headFontSize = colCount <= 6 ? 7.8 : colCount <= 10 ? 7.0 : 6.2;
-  const cellPad = colCount <= 8 ? 2.0 : 1.5;
+  const bodyFontSize = colCount <= 6 ? 8.2 : colCount <= 10 ? 7.4 : colCount <= 14 ? 6.8 : 6.2;
+  const headFontSize = colCount <= 6 ? 8.2 : colCount <= 10 ? 7.4 : colCount <= 14 ? 6.8 : 6.2;
+  const cellPad = colCount <= 7 ? 2.0 : colCount <= 12 ? 1.5 : 1.2;
   const cellRects: RecordedCellRect[] = [];
 
   const body =
@@ -317,171 +197,116 @@ export async function buildCombinedOfflineCertificatesPdf(
         pageHeightMm: doc.internal.pageSize.getHeight(),
       });
     },
+    didDrawPage: () => {
+      const pageCount = doc.getNumberOfPages();
+      const current = doc.getCurrentPageInfo().pageNumber;
+      doc.setFontSize(7.5);
+      doc.setTextColor(110, 110, 110);
+      doc.text(`REC PassProof • Generated by ${opts.context.generatedBy}`, marginX, pageHeight - 7);
+      doc.text(`Page ${current} of ${pageCount}`, pageWidth - marginX, pageHeight - 7, { align: 'right' });
+    },
   });
 
-  // Load report PDF into pdf-lib
+  // Load ONLY the report pages into pdf-lib and embed certificate files as hidden EmbeddedFiles + FileAttachment annotations
   const reportBytes = new Uint8Array(doc.output('arraybuffer'));
-  const mergedPdf = await PDFDocument.load(reportBytes);
-  const helveticaBold = await mergedPdf.embedFont(StandardFonts.HelveticaBold);
-  const helvetica = await mergedPdf.embedFont(StandardFonts.Helvetica);
+  const pdfDoc = await PDFDocument.load(reportBytes);
 
-  const cellReportPageMap = new Map<string, number>();
-  for (const r of cellRects) {
-    cellReportPageMap.set(`${r.submissionId}:${r.slot}`, r.reportPageIndex);
-  }
-
-  const targetPageMap = new Map<string, number>();
   let totalAttachments = 0;
   for (const a of attachments) totalAttachments += a.files.length;
   let processed = 0;
+  let embeddedCount = 0;
+
+  const embeddedNamesMap = new Map<string, { fileName: string; fileSpecRef: ReturnType<PDFDocument['context']['register']> }>();
+  const embeddedNamesPairs: Array<[string, ReturnType<PDFDocument['context']['register']>]> = [];
 
   for (const att of attachments) {
     const sortedFiles = [...att.files].sort((a, b) => a.file_slot - b.file_slot);
     for (const f of sortedFiles) {
       processed++;
-      onProgress?.(`Embedding certificate ${processed}/${totalAttachments}...`);
+      onProgress?.(`Embedding attachment ${processed}/${totalAttachments}...`);
       const { data: blob, error } = await supabase.storage
         .from('event-certificates')
         .download(f.storage_path);
       if (error || !blob) continue;
 
       const fileBytes = new Uint8Array(await blob.arrayBuffer());
-      const key = `${att.submissionId}:${f.file_slot}`;
-      const backPageIndex = cellReportPageMap.get(key) ?? 0;
-      const startPageIndex = mergedPdf.getPageCount();
-      let addedCount = 0;
+      const safeName = cleanAttachmentName(att.odPassId, att.registerNo, f.file_slot, f.file_name);
 
-      if (f.mime_type === 'application/pdf' || f.file_name.toLowerCase().endsWith('.pdf')) {
-        try {
-          const srcPdf = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
-          const srcPages = srcPdf.getPages();
-          for (let pIdx = 0; pIdx < srcPages.length; pIdx++) {
-            const srcPage = srcPages[pIdx]!;
-            const { width: sw, height: sh } = srcPage.getSize();
-            const isLandscape = sw > sh;
-            const pageW = isLandscape ? 841.89 : 595.28;
-            const pageH = isLandscape ? 595.28 : 841.89;
-            const outPage = mergedPdf.addPage([pageW, pageH]);
-            const outIdx = mergedPdf.getPageCount() - 1;
+      // Register EmbeddedFile stream + Filespec dictionary
+      const efStream = pdfDoc.context.flateStream(fileBytes, {
+        Type: 'EmbeddedFile',
+        Subtype: f.mime_type || 'application/pdf',
+        Params: {
+          Size: fileBytes.length,
+        },
+      });
+      const efStreamRef = pdfDoc.context.register(efStream);
 
-            const margin = 28;
-            const headerSpace = 50;
-            const footerSpace = 26;
-            const availW = pageW - margin * 2;
-            const availH = pageH - margin * 2 - headerSpace - footerSpace;
+      const fileSpecDict = pdfDoc.context.obj({
+        Type: 'Filespec',
+        F: PDFString.of(safeName),
+        UF: PDFString.of(safeName),
+        Desc: PDFString.of(`${att.studentName} (${att.registerNo}) - ${att.odPassId} - ${f.file_name}`),
+        EF: {
+          F: efStreamRef,
+          UF: efStreamRef,
+        },
+      });
+      const fileSpecRef = pdfDoc.context.register(fileSpecDict);
 
-            const embeddedPage = await mergedPdf.embedPage(srcPage);
-            const scaleFit = Math.min(availW / sw, availH / sh);
-            const drawW = sw * scaleFit;
-            const drawH = sh * scaleFit;
-            const drawX = margin + (availW - drawW) / 2;
-            const drawY = margin + footerSpace + (availH - drawH) / 2;
-
-            outPage.drawPage(embeddedPage, { x: drawX, y: drawY, width: drawW, height: drawH });
-            drawCertHeaderAndBackLink(
-              mergedPdf,
-              outIdx,
-              att,
-              f.file_slot,
-              srcPages.length > 1 ? `(Page ${pIdx + 1}/${srcPages.length})` : '',
-              backPageIndex,
-              helveticaBold,
-              helvetica,
-            );
-            addedCount++;
-          }
-        } catch {
-          addedCount = 0;
-        }
-      } else {
-        try {
-          const isPng = f.mime_type === 'image/png' || f.file_name.toLowerCase().endsWith('.png');
-          const img = isPng ? await mergedPdf.embedPng(fileBytes) : await mergedPdf.embedJpg(fileBytes);
-          const isLandscape = img.width > img.height;
-          const pageW = isLandscape ? 841.89 : 595.28;
-          const pageH = isLandscape ? 595.28 : 841.89;
-          const outPage = mergedPdf.addPage([pageW, pageH]);
-          const outIdx = mergedPdf.getPageCount() - 1;
-
-          const margin = 28;
-          const headerSpace = 50;
-          const footerSpace = 26;
-          const availW = pageW - margin * 2;
-          const availH = pageH - margin * 2 - headerSpace - footerSpace;
-          const scaleFit = Math.min(availW / img.width, availH / img.height);
-          const drawW = img.width * scaleFit;
-          const drawH = img.height * scaleFit;
-          const drawX = margin + (availW - drawW) / 2;
-          const drawY = margin + footerSpace + (availH - drawH) / 2;
-
-          outPage.drawImage(img, { x: drawX, y: drawY, width: drawW, height: drawH });
-          drawCertHeaderAndBackLink(
-            mergedPdf,
-            outIdx,
-            att,
-            f.file_slot,
-            '',
-            backPageIndex,
-            helveticaBold,
-            helvetica,
-          );
-          addedCount = 1;
-        } catch {
-          addedCount = 0;
-        }
-      }
-
-      if (addedCount > 0) {
-        targetPageMap.set(key, startPageIndex);
-      }
+      embeddedNamesMap.set(`${att.submissionId}:${f.file_slot}`, { fileName: safeName, fileSpecRef });
+      embeddedNamesPairs.push([safeName, fileSpecRef]);
+      embeddedCount++;
     }
   }
 
-  // Wire internal GoTo links from report table cells to exact merged certificate pages
+  // Register all embedded files in /Catalog/Names/EmbeddedFiles so they appear in the PDF Attachments panel
+  if (embeddedNamesPairs.length > 0) {
+    embeddedNamesPairs.sort((a, b) => a[0].localeCompare(b[0]));
+    const namesArray = pdfDoc.context.obj(
+      embeddedNamesPairs.flatMap(([name, ref]) => [PDFString.of(name), ref]),
+    );
+    const efNameTree = pdfDoc.context.obj({ Names: namesArray });
+    const namesDict = pdfDoc.context.obj({ EmbeddedFiles: efNameTree });
+    pdfDoc.catalog.set(PDFName.of('Names'), namesDict);
+  }
+
+  // Attach FileAttachment annotations directly onto each "View Certificate" table cell
+  const pages = pdfDoc.getPages();
   for (const rect of cellRects) {
-    const targetIdx = targetPageMap.get(`${rect.submissionId}:${rect.slot}`);
+    const entry = embeddedNamesMap.get(`${rect.submissionId}:${rect.slot}`);
+    const page = pages[rect.reportPageIndex];
+    if (!entry || !page) continue;
+
     const x1 = rect.xMm * MM_TO_PT;
     const x2 = (rect.xMm + rect.wMm) * MM_TO_PT;
     const y2 = (rect.pageHeightMm - rect.yMm) * MM_TO_PT;
     const y1 = (rect.pageHeightMm - (rect.yMm + rect.hMm)) * MM_TO_PT;
-    if (targetIdx !== undefined) {
-      addInternalGoToAnnotation(mergedPdf, rect.reportPageIndex, [x1, y1, x2, y2], targetIdx);
+
+    const fileAnnot = pdfDoc.context.obj({
+      Type: 'Annot',
+      Subtype: 'FileAttachment',
+      Rect: [x1, y1, x2, y2],
+      FS: entry.fileSpecRef,
+      Name: 'Paperclip',
+      T: PDFString.of(entry.fileName),
+      Contents: PDFString.of(`Click to open embedded certificate: ${entry.fileName}`),
+      C: [0.02, 0.39, 0.76],
+      F: 4,
+    });
+    const annotRef = pdfDoc.context.register(fileAnnot);
+    const existingAnnots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    if (existingAnnots) {
+      existingAnnots.push(annotRef);
     } else {
-      addExternalUriAnnotation(
-        mergedPdf,
-        rect.reportPageIndex,
-        [x1, y1, x2, y2],
-        `https://rec-od-pass.vercel.app/certificates/view/${rect.submissionId}?slot=${rect.slot}`,
-      );
+      page.node.set(PDFName.of('Annots'), pdfDoc.context.obj([annotRef]));
     }
   }
 
-  // Stamp consistent footer on every page (outside content area)
-  const allPages = mergedPdf.getPages();
-  const totalPages = allPages.length;
-  for (let i = 0; i < totalPages; i++) {
-    const p = allPages[i]!;
-    const { width } = p.getSize();
-    p.drawText(`REC PassProof • Generated by ${opts.context.generatedBy}`, {
-      x: 28,
-      y: 12,
-      size: 7.5,
-      font: helvetica,
-      color: rgb(0.42, 0.42, 0.42),
-    });
-    p.drawText(`Page ${i + 1} of ${totalPages}`, {
-      x: width - 78,
-      y: 12,
-      size: 7.5,
-      font: helvetica,
-      color: rgb(0.42, 0.42, 0.42),
-    });
-  }
-
-  const finalBytes = await mergedPdf.save();
+  const finalBytes = await pdfDoc.save();
   const copy = new Uint8Array(finalBytes.length);
   copy.set(finalBytes);
   const blob = new Blob([copy], { type: 'application/pdf' });
   const safeName = opts.filename.endsWith('.pdf') ? opts.filename : `${opts.filename}.pdf`;
-  return { blob, bytes: copy, filename: safeName };
+  return { blob, bytes: copy, filename: safeName, embeddedCount };
 }

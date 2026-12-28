@@ -304,17 +304,21 @@ export async function buildUnifiedReportPdfBlob(
   const rawTotalWidth = opts.columns.reduce((s, c) => s + (colWidths.get(c.key) ?? 24), 0);
   const scale = rawTotalWidth > 0 ? usableWidth / rawTotalWidth : 1;
   const columnStyles: Record<number, { cellWidth: number }> = {};
+  let allocated = 0;
   opts.columns.forEach((c, idx) => {
     const baseW = colWidths.get(c.key) ?? 24;
-    columnStyles[idx] = {
-      cellWidth: Math.max(10, Number((baseW * scale).toFixed(2))),
-    };
+    const isLast = idx === opts.columns.length - 1;
+    const w = isLast
+      ? Math.max(8, Number((usableWidth - allocated).toFixed(2)))
+      : Math.max(8, Number((baseW * scale).toFixed(2)));
+    allocated += w;
+    columnStyles[idx] = { cellWidth: w };
   });
 
   const colCount = opts.columns.length;
-  const bodyFontSize = colCount <= 6 ? 7.8 : colCount <= 9 ? 7.1 : 6.4;
-  const headFontSize = colCount <= 6 ? 7.8 : colCount <= 9 ? 7.0 : 6.4;
-  const cellPad = colCount <= 7 ? 2.0 : 1.5;
+  const bodyFontSize = colCount <= 6 ? 8.2 : colCount <= 10 ? 7.4 : colCount <= 14 ? 6.8 : 6.2;
+  const headFontSize = colCount <= 6 ? 8.2 : colCount <= 10 ? 7.4 : colCount <= 14 ? 6.8 : 6.2;
+  const cellPad = colCount <= 7 ? 2.0 : colCount <= 12 ? 1.5 : 1.2;
 
   const body =
     opts.rows.length > 0
