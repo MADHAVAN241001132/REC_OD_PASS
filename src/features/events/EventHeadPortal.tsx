@@ -31,6 +31,7 @@ import { AppShell } from '@/layouts/AppShell';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
 import { ReasonInputModal } from '@/components/shared/ThemedModals';
 import { useAuth } from '@/contexts/AuthContext';
+import { setGlobalLoader } from '@/components/shared/RecLoader';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -693,9 +694,8 @@ export function MyEventsPage() {
                 key={t}
                 type="button"
                 onClick={() => setLifecycleTab(t)}
-                className={`rounded-full px-3 py-1 text-xs font-bold transition ${
-                  lifecycleTab === t ? 'bg-primary text-white' : 'bg-surface-subtle text-text-muted'
-                }`}
+                className={`rounded-full px-3 py-1 text-xs font-bold transition ${lifecycleTab === t ? 'bg-primary text-white' : 'bg-surface-subtle text-text-muted'
+                  }`}
               >
                 {t.toUpperCase()} ({counts[t]})
               </button>
@@ -1011,20 +1011,24 @@ export function ManageEventParticipantsPage() {
                     disabled={submitting}
                     onClick={async () => {
                       setSubmitting(true);
+                      setGlobalLoader(true, 'Submitting Event OD to AHOD...', 'Validating active participants and routing to AHOD');
                       try {
                         const { data, error } = await supabase.rpc('submit_event_od_participants', {
                           p_event_id: ev.id,
                         });
                         if (error) throw error;
-                        const res = data as { participant_count?: number };
+                        const res = data as { participant_count?: number; submitted?: number };
+                        const count = res?.participant_count ?? res?.submitted ?? 0;
                         toast.success(
-                          `Event OD submitted to AHOD for review (${res?.participant_count ?? 0} participants).`,
+                          `Event OD submitted to AHOD for review (${count} participant${count === 1 ? '' : 's'}).`,
                         );
                         await queryClient.invalidateQueries({ queryKey: ['event-detail', eventId] });
                         await queryClient.invalidateQueries({ queryKey: ['event-participants', eventId] });
+                        await queryClient.invalidateQueries({ queryKey: ['eh-events'] });
                       } catch (err) {
                         toast.error(extractErrorMessage(err));
                       } finally {
+                        setGlobalLoader(false);
                         setSubmitting(false);
                       }
                     }}
@@ -1207,11 +1211,10 @@ export function ManageEventParticipantsPage() {
                   key={k}
                   type="button"
                   onClick={() => setParticipantFilter(k)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    participantFilter === k
-                      ? 'bg-[#681B91] text-white'
-                      : 'bg-surface-container-low text-text-muted hover:bg-[#F3E8FA]'
-                  }`}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${participantFilter === k
+                    ? 'bg-[#681B91] text-white'
+                    : 'bg-surface-container-low text-text-muted hover:bg-[#F3E8FA]'
+                    }`}
                 >
                   {lbl}
                 </button>
