@@ -11,6 +11,7 @@ import { CardSkeleton, ErrorStateCard } from '@/components/shared/cards';
 import { InstallAppSection } from '@/components/shared/PwaInstallPrompt';
 import { MaintenanceControlPanel } from '@/features/admin/MaintenanceControlCentre';
 import { OdReminderSettingsPanel } from '@/features/admin/OdReminderSettingsPanel';
+import { CertificateCompliancePoliciesPanel } from '@/features/admin/CertificateCompliancePoliciesPanel';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage, formatDateTimeIST } from '@/lib/utils';
 
@@ -395,116 +396,9 @@ export function SystemSettingsPage() {
             </section>
 
             {/* 4. Certificate Compliance & OD Eligibility Policies */}
-            <section className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4">
-              <h3 className="text-sm font-extrabold uppercase tracking-wider text-primary">
-                4. Certificate Compliance &amp; OD Eligibility Policies
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <label className="flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface-container-low p-4 cursor-pointer">
-                  <div>
-                    <span className="block text-sm font-bold text-text-primary">
-                      Enforce Mandatory Post-OD Certificate Compliance
-                    </span>
-                    <span className="block text-xs text-text-muted mt-0.5">
-                      Automatically restrict new OD applications until completed OD certificates are verified or exempted.
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={form.cert_compliance_enabled}
-                    onChange={(e) => setForm((f) => ({ ...f, cert_compliance_enabled: e.target.checked }))}
-                    className="h-5 w-5 accent-[#681B91] mt-0.5 shrink-0"
-                  />
-                </label>
+            <CertificateCompliancePoliciesPanel />
 
-                <label className="flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface-container-low p-4 cursor-pointer">
-                  <div>
-                    <span className="block text-sm font-bold text-text-primary">
-                      Block New Event Self-Registrations
-                    </span>
-                    <span className="block text-xs text-text-muted mt-0.5">
-                      Prevent restricted students from registering for new OD events.
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={form.cert_block_event_registration}
-                    onChange={(e) => setForm((f) => ({ ...f, cert_block_event_registration: e.target.checked }))}
-                    className="h-5 w-5 accent-[#681B91] mt-0.5 shrink-0"
-                  />
-                </label>
-
-                <label className="flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface-container-low p-4 cursor-pointer">
-                  <div>
-                    <span className="block text-sm font-bold text-text-primary">
-                      Block Individual Advance OD
-                    </span>
-                    <span className="block text-xs text-text-muted mt-0.5">
-                      Prevent restricted students from submitting Advance OD requests.
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={form.cert_block_advance_od}
-                    onChange={(e) => setForm((f) => ({ ...f, cert_block_advance_od: e.target.checked }))}
-                    className="h-5 w-5 accent-[#681B91] mt-0.5 shrink-0"
-                  />
-                </label>
-
-                <label className="flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface-container-low p-4 cursor-pointer">
-                  <div>
-                    <span className="block text-sm font-bold text-text-primary">
-                      Block Individual Retrospective OD
-                    </span>
-                    <span className="block text-xs text-text-muted mt-0.5">
-                      Prevent restricted students from submitting Retrospective OD requests.
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={form.cert_block_retrospective_od}
-                    onChange={(e) => setForm((f) => ({ ...f, cert_block_retrospective_od: e.target.checked }))}
-                    className="h-5 w-5 accent-[#681B91] mt-0.5 shrink-0"
-                  />
-                </label>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="cert-penalty-days">Rejection Penalty Duration (Days)</Label>
-                  <Input
-                    id="cert-penalty-days"
-                    type="number"
-                    min={1}
-                    max={60}
-                    value={form.cert_rejection_penalty_days}
-                    onChange={(e) =>
-                      setForm((f) => ({
-                        ...f,
-                        cert_rejection_penalty_days: Math.max(1, Number(e.target.value) || 7),
-                      }))
-                    }
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="cert-grace-days">Upload Grace Period After OD End (Days)</Label>
-                  <Input
-                    id="cert-grace-days"
-                    type="number"
-                    min={0}
-                    max={30}
-                    value={form.cert_grace_period_days}
-                    onChange={(e) =>
-                      setForm((f) => ({
-                        ...f,
-                        cert_grace_period_days: Math.max(0, Number(e.target.value) || 0),
-                      }))
-                    }
-                  />
-                </div>
-              </div>
-            </section>
-
-            {/* 4. OD Category Management */}
+            {/* 5. OD Category Management */}
             <section className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4">
               <h3 className="text-sm font-extrabold uppercase tracking-wider text-primary">
                 4. OD Category Management
