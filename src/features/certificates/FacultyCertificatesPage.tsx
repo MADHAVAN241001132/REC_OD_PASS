@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Download,
   ExternalLink,
@@ -12,6 +14,9 @@ import {
   FolderCheck,
   RefreshCw,
   RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
   XCircle,
 } from 'lucide-react';
 import ExcelJS from 'exceljs';
@@ -34,9 +39,52 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { AdvancedFilters, EMPTY_FILTERS, type FilterState } from '@/components/shared/AdvancedFilters';
-import { CardSkeleton, EmptyStateCard } from '@/components/shared/cards';
+import { CardSkeleton, EmptyStateCard, ErrorStateCard } from '@/components/shared/cards';
 import { exportUnifiedReportExcel, exportUnifiedReportPdf } from '@/utils/exportEngine';
+
+interface CertFilterState {
+  search: string;
+  status: string;
+  odStatus: string;
+  eligibilityStatus: string;
+  driveStatus: string;
+  academicYear: string;
+  yearOfStudy: string;
+  semester: string;
+  section: string;
+  eventName: string;
+  eventCategory: string;
+  organizingFaculty: string;
+  eventDateFrom: string;
+  eventDateTo: string;
+  subDateFrom: string;
+  subDateTo: string;
+}
+
+const EMPTY_CERT_FILTERS: CertFilterState = {
+  search: '',
+  status: 'all',
+  odStatus: 'all',
+  eligibilityStatus: 'all',
+  driveStatus: 'all',
+  academicYear: 'all',
+  yearOfStudy: 'all',
+  semester: 'all',
+  section: 'all',
+  eventName: 'all',
+  eventCategory: 'all',
+  organizingFaculty: 'all',
+  eventDateFrom: '',
+  eventDateTo: '',
+  subDateFrom: '',
+  subDateTo: '',
+};
+
+function normalizeCertStatus(status: string): string {
+  if (status === 'pending_upload') return 'awaiting_upload';
+  if (status === 'submitted') return 'pending_verification';
+  return status;
+}
 
 interface CertRow {
   id: string;
@@ -58,16 +106,27 @@ interface CertRow {
     | 'resubmission_required'
     | 'exempted_by_admin';
   remarks: string | null;
+  rejection_reason?: string | null;
+  exemption_reason?: string | null;
+  penalty_until?: string | null;
   submitted_at: string | null;
   reviewed_at: string | null;
   drive_sync_status: string;
   drive_sync_error: string | null;
   drive_folder_url: string | null;
+  od_records?: {
+    id?: string;
+    status?: string;
+    od_type?: string;
+    application_category?: string;
+  } | null;
   students?: {
+    id?: string;
     register_no?: string;
     roll_no?: string;
     full_name?: string;
     section?: string;
+    year_of_study?: number | null;
     user_id?: string;
     departments?: { name?: string } | null;
     academic_years?: { label?: string } | null;
@@ -92,9 +151,11 @@ export function FacultyCertificatesPage() {
     user?.roles.some((r) => ['event_head', 'admin'].includes(r.role)),
   );
 
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [driveFilter, setDriveFilter] = useState('all');
+  const [draftFilters, setDraftFilters] = useState<CertFilterState>(EMPTY_CERT_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<CertFilterState>(EMPTY_CERT_FILTERS);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 20;
   const [driveFolderUrl, setDriveFolderUrl] = useState('');
   const [verifyingDrive, setVerifyingDrive] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
@@ -127,7 +188,7 @@ export function FacultyCertificatesPage() {
       let q = supabase
         .from('event_certificate_submissions')
         .select(
-          '*, students(register_no, roll_no, full_name, section, user_id, departments(name), academic_years(label), semesters(label, semester_number)), responsible_profile:responsible_user_id(full_name), event_certificate_files(*)',
+          '*, od_records(id, status, od_type, application_category), students(id, register_no, roll_no, full_name, section, year_of_study, user_id, departments(name), academic_years(label), semesters(label, semester_number)), responsible_profile:responsible_user_id(full_name), event_certificate_files(*)',
         )
         .order('updated_at', { ascending: false });
       if (!isEventHead) {
@@ -136,6 +197,19 @@ export function FacultyCertificatesPage() {
       const { data, error } = await q;
       if (error) throw error;
       return (data ?? []) as unknown as CertRow[];
+    },
+  });
+
+  const restrictionsQuery = useQuery({
+    queryKey: ['faculty-cert-active-restrictions'],
+    enabled: Boolean(user?.id),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('student_od_restrictions')
+        .select('student_id, restriction_type, ends_at, is_active')
+        .eq('is_active', true);
+      if (error) return [];
+      return data ?? [];
     },
   });
 
@@ -155,32 +229,140 @@ export function FacultyCertificatesPage() {
 
   const allCerts = useMemo(() => certsQuery.data ?? [], [certsQuery.data]);
 
+  const restrictedStudentIds = useMemo(() => {
+    const now = Date.now();
+    const set = new Set<string>();
+    for (const r of restrictionsQuery.data ?? []) {
+      if (r.is_active && (!r.ends_at || new Date(r.ends_at).getTime() > now)) {
+        set.add(String(r.student_id));
+      }
+    }
+    for (const c of allCerts) {
+      const st = normalizeCertStatus(c.status);
+      if (
+        ['awaiting_upload', 'pending_verification', 'rejected', 'resubmission_required'].includes(st) ||
+        (c.penalty_until && new Date(c.penalty_until).getTime() > now)
+      ) {
+        set.add(c.student_id);
+      }
+    }
+    return set;
+  }, [restrictionsQuery.data, allCerts]);
+
+  const filterOptions = useMemo(() => {
+    const ay = new Set<string>();
+    const yrs = new Set<string>();
+    const sems = new Set<string>();
+    const secs = new Set<string>();
+    const evs = new Set<string>();
+    const cats = new Set<string>();
+    const facs = new Set<string>();
+    const odStats = new Set<string>();
+    for (const c of allCerts) {
+      if (c.students?.academic_years?.label) ay.add(c.students.academic_years.label);
+      if (c.students?.year_of_study) yrs.add(String(c.students.year_of_study));
+      if (c.students?.semesters?.label) sems.add(c.students.semesters.label);
+      if (c.students?.section) secs.add(c.students.section);
+      if (c.event_name) evs.add(c.event_name);
+      if (c.event_category) cats.add(c.event_category);
+      if (c.responsible_profile?.full_name) facs.add(c.responsible_profile.full_name);
+      if (c.od_records?.status) odStats.add(c.od_records.status);
+    }
+    return {
+      academicYears: [...ay].sort(),
+      yearsOfStudy: [...yrs].sort(),
+      semesters: [...sems].sort(),
+      sections: [...secs].sort(),
+      eventNames: [...evs].sort(),
+      eventCategories: [...cats].sort(),
+      faculties: [...facs].sort(),
+      odStatuses: [...odStats].sort(),
+    };
+  }, [allCerts]);
+
   const filteredCerts = useMemo(() => {
-    const q = filters.search.trim().toLowerCase();
+    const f = appliedFilters;
+    const q = f.search.trim().toLowerCase();
+    const now = Date.now();
     return allCerts.filter((c) => {
-      if (statusFilter !== 'all' && c.status !== statusFilter) return false;
-      if (driveFilter !== 'all' && c.drive_sync_status !== driveFilter) return false;
+      const normStatus = normalizeCertStatus(c.status);
+      if (f.status !== 'all' && normStatus !== f.status) return false;
+      if (f.driveStatus !== 'all' && c.drive_sync_status !== f.driveStatus) return false;
+      if (f.odStatus !== 'all' && (c.od_records?.status || '') !== f.odStatus) return false;
+      if (f.academicYear !== 'all' && (c.students?.academic_years?.label || '') !== f.academicYear) return false;
+      if (f.yearOfStudy !== 'all' && String(c.students?.year_of_study || '') !== f.yearOfStudy) return false;
+      if (f.semester !== 'all' && (c.students?.semesters?.label || '') !== f.semester) return false;
+      if (f.section !== 'all' && (c.students?.section || '') !== f.section) return false;
+      if (f.eventName !== 'all' && c.event_name !== f.eventName) return false;
+      if (f.eventCategory !== 'all' && (c.event_category || '') !== f.eventCategory) return false;
+      if (f.organizingFaculty !== 'all' && (c.responsible_profile?.full_name || '') !== f.organizingFaculty) return false;
+      if (f.eventDateFrom && c.event_date < f.eventDateFrom) return false;
+      if (f.eventDateTo && c.event_date > f.eventDateTo) return false;
+      const subDate = c.submitted_at ? c.submitted_at.slice(0, 10) : '';
+      if (f.subDateFrom && (!subDate || subDate < f.subDateFrom)) return false;
+      if (f.subDateTo && (!subDate || subDate > f.subDateTo)) return false;
+      if (f.eligibilityStatus !== 'all') {
+        const isRestr = restrictedStudentIds.has(c.student_id);
+        const hasPenalty = Boolean(c.penalty_until && new Date(c.penalty_until).getTime() > now);
+        if (f.eligibilityStatus === 'eligible' && isRestr) return false;
+        if (f.eligibilityStatus === 'restricted' && !isRestr) return false;
+        if (f.eligibilityStatus === 'penalty_active' && !hasPenalty) return false;
+      }
       if (!q) return true;
       return (
         c.event_name.toLowerCase().includes(q) ||
         (c.event_category || '').toLowerCase().includes(q) ||
+        (c.od_pass_id || '').toLowerCase().includes(q) ||
+        (c.od_record_id || '').toLowerCase().includes(q) ||
+        (c.responsible_profile?.full_name || '').toLowerCase().includes(q) ||
         (c.students?.full_name || '').toLowerCase().includes(q) ||
         (c.students?.register_no || '').toLowerCase().includes(q) ||
         (c.students?.roll_no || '').toLowerCase().includes(q) ||
         (c.students?.section || '').toLowerCase().includes(q)
       );
     });
-  }, [allCerts, filters.search, statusFilter, driveFilter]);
+  }, [allCerts, appliedFilters, restrictedStudentIds]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredCerts.length / PAGE_SIZE));
+  const pagedCerts = useMemo(
+    () => filteredCerts.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [filteredCerts, page],
+  );
 
   const stats = useMemo(() => {
+    const countOf = (st: string) => allCerts.filter((c) => normalizeCertStatus(c.status) === st).length;
     return {
       total: allCerts.length,
-      pending: allCerts.filter((c) => c.status === 'pending_upload').length,
-      submitted: allCerts.filter((c) => c.status === 'submitted').length,
-      verified: allCerts.filter((c) => c.status === 'verified').length,
-      resubmission: allCerts.filter((c) => c.status === 'resubmission_required').length,
+      awaiting_upload: countOf('awaiting_upload'),
+      pending_verification: countOf('pending_verification'),
+      verified: countOf('verified'),
+      rejected: countOf('rejected'),
+      resubmission_required: countOf('resubmission_required'),
+      exempted_by_admin: countOf('exempted_by_admin'),
     };
   }, [allCerts]);
+
+  function applyCertFilterPatch(patch: Partial<CertFilterState>, immediate = false) {
+    setDraftFilters((prev) => {
+      const next = { ...prev, ...patch };
+      if (immediate) {
+        setAppliedFilters(next);
+        setPage(1);
+      }
+      return next;
+    });
+  }
+
+  function handleApplyFilters() {
+    setAppliedFilters(draftFilters);
+    setPage(1);
+  }
+
+  function handleClearFilters() {
+    setDraftFilters(EMPTY_CERT_FILTERS);
+    setAppliedFilters(EMPTY_CERT_FILTERS);
+    setPage(1);
+  }
 
   async function handleVerifyDriveFolder(e: React.FormEvent) {
     e.preventDefault();
@@ -360,9 +542,9 @@ export function FacultyCertificatesPage() {
         status: c.status,
         drive: c.drive_sync_status,
         remarks: c.remarks || '-',
-        c1: f1 ? (isPdfMode ? 'Open Certificate 1' : f1.file_name) : '-',
-        c2: f2 ? (isPdfMode ? 'Open Certificate 2' : f2.file_name) : '-',
-        c3: f3 ? (isPdfMode ? 'Open Certificate 3' : f3.file_name) : '-',
+        c1: f1 ? (isPdfMode ? 'Open Cert 1' : f1.file_name) : 'Not Uploaded',
+        c2: f2 ? (isPdfMode ? 'Open Cert 2' : f2.file_name) : 'Not Uploaded',
+        c3: f3 ? (isPdfMode ? 'Open Cert 3' : f3.file_name) : 'Not Uploaded',
       };
     });
 
@@ -384,6 +566,9 @@ export function FacultyCertificatesPage() {
           : kind === 'pdf_combined'
             ? 'event_certificates_combined_offline.pdf'
             : 'event_certificates_report.pdf',
+      orientation: (kind === 'pdf_online' || kind === 'pdf_combined' ? 'landscape' : 'portrait') as
+        | 'landscape'
+        | 'portrait',
       context: {
         role: user?.role || 'event_head',
         generatedBy: user?.full_name || 'Event Head',
@@ -391,7 +576,12 @@ export function FacultyCertificatesPage() {
         reportingPeriod: 'Semester 6 (2026–2027)',
         totalRecords: rows.length,
         appliedFilters:
-          [statusFilter !== 'all' ? `Status=${statusFilter}` : null, driveFilter !== 'all' ? `Drive=${driveFilter}` : null]
+          [
+            appliedFilters.status !== 'all' ? `Status=${appliedFilters.status}` : null,
+            appliedFilters.driveStatus !== 'all' ? `Drive=${appliedFilters.driveStatus}` : null,
+            appliedFilters.odStatus !== 'all' ? `OD=${appliedFilters.odStatus}` : null,
+            appliedFilters.search ? `Search="${appliedFilters.search}"` : null,
+          ]
             .filter(Boolean)
             .join(', ') || 'None',
       },
@@ -467,7 +657,6 @@ export function FacultyCertificatesPage() {
         processed++;
         setZipProgress(`Packaging ${processed}/${filteredCerts.length}...`);
 
-        const regSeg = cleanSeg(c.students?.register_no || c.students?.roll_no || 'STUDENT');
         const passSeg = cleanSeg(c.od_pass_id || `SUB_${String(c.id).slice(0, 8)}`);
 
         const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
@@ -483,12 +672,18 @@ export function FacultyCertificatesPage() {
           }
           const rawExt = f.file_name.split('.').pop()?.toLowerCase() || 'pdf';
           const ext = ['pdf', 'jpg', 'jpeg', 'png'].includes(rawExt) ? rawExt : 'pdf';
-          const fileName = `${passSeg}_Certificate_${String(f.file_slot).padStart(2, '0')}.${ext}`;
-          const relPath = `Certificates/${regSeg}/${fileName}`;
+          const fileName = `${passSeg}_${String(f.file_slot).padStart(2, '0')}.${ext}`;
+          const relPath = `Certificates/${fileName}`;
           zip.file(relPath, await blob.arrayBuffer());
-          // Standard OOXML relative URI with forward slashes and Windows-safe ASCII filename
-          relPaths[f.file_slot] = relPath;
+          relPaths[f.file_slot] = `Certificates\\${fileName}`;
         }
+
+        const makeOfflineCell = (winRelPath?: string) =>
+          winRelPath
+            ? {
+                formula: `HYPERLINK(IFERROR(LEFT(CELL("filename",A1),FIND("[",CELL("filename",A1))-1),"")&"${winRelPath.replace(/\\/g, '\\\\')}","Open Offline")`,
+              }
+            : 'Not Uploaded';
 
         const row = ws.addRow([
           sanitizeSpreadsheetCell(c.students?.full_name || '-'),
@@ -504,13 +699,15 @@ export function FacultyCertificatesPage() {
           sanitizeSpreadsheetCell(c.responsible_profile?.full_name || user?.full_name || 'Event Head'),
           String(c.od_pass_id || '-'),
           c.submitted_at ? c.submitted_at.slice(0, 10) : '-',
-          c.status,
+          normalizeCertStatus(c.status),
           c.drive_sync_status,
           sanitizeSpreadsheetCell(c.remarks || '-'),
-          relPaths[1] ? { text: 'Open Offline', hyperlink: relPaths[1] } : '-',
-          relPaths[2] ? { text: 'Open Offline', hyperlink: relPaths[2] } : '-',
-          relPaths[3] ? { text: 'Open Offline', hyperlink: relPaths[3] } : '-',
-          { text: 'Open Online', hyperlink: `https://rec-od-pass.vercel.app/certificates/view/${c.id}` },
+          makeOfflineCell(relPaths[1]),
+          makeOfflineCell(relPaths[2]),
+          makeOfflineCell(relPaths[3]),
+          {
+            formula: `HYPERLINK("https://rec-od-pass.vercel.app/certificates/view/${c.id}","Open Online")`,
+          },
         ]);
         for (const colIdx of [17, 18, 19, 20]) {
           const slot = colIdx - 16;
@@ -542,15 +739,13 @@ export function FacultyCertificatesPage() {
         '5. Click "Open Offline" to open the local file from Certificates\\, or "Open Online" to view inside REC PassProof.',
         '',
         'Folder Structure:',
-        'REC_Certificate_Report.zip',
+        'Certificate_Report/',
         '├── Certificate_Report.xlsx',
         '├── Instructions.txt',
         '└── Certificates/',
-        '    └── <Register_Number>/',
-        '        ├── <OD_Pass_ID>_Certificate_01.pdf',
-        '        ├── <OD_Pass_ID>_Certificate_02.jpg',
-        '            ├── Certificate_02.jpg',
-        '            └── Certificate_03.png',
+        '    ├── <OD_Pass_ID>_01.pdf',
+        '    ├── <OD_Pass_ID>_02.jpg',
+        '    └── <OD_Pass_ID>_03.png',
       ].join('\r\n');
       zip.file('Instructions.txt', instructionsTxt);
 
@@ -582,19 +777,30 @@ export function FacultyCertificatesPage() {
 
   return (
     <div className="space-y-4">
-      {/* Stats Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      {/* 7 Accurate Summary Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
         {[
-          { label: 'Total Eligible', value: stats.total },
-          { label: 'Pending Upload', value: stats.pending },
-          { label: 'Submitted', value: stats.submitted },
-          { label: 'Verified', value: stats.verified },
-          { label: 'Resubmission', value: stats.resubmission },
+          { key: 'all', label: 'Total Eligible', value: stats.total },
+          { key: 'awaiting_upload', label: 'Awaiting Upload', value: stats.awaiting_upload },
+          { key: 'pending_verification', label: 'Pending Verification', value: stats.pending_verification },
+          { key: 'verified', label: 'Verified', value: stats.verified },
+          { key: 'rejected', label: 'Rejected', value: stats.rejected },
+          { key: 'resubmission_required', label: 'Resubmission', value: stats.resubmission_required },
+          { key: 'exempted_by_admin', label: 'Exempted', value: stats.exempted_by_admin },
         ].map((st) => (
-          <div key={st.label} className="rounded-xl border border-border-subtle bg-surface-white p-3.5 shadow-rec-card">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted">{st.label}</div>
-            <div className="text-2xl font-extrabold text-primary-container mt-1">{st.value}</div>
-          </div>
+          <button
+            key={st.key}
+            type="button"
+            onClick={() => applyCertFilterPatch({ status: st.key }, true)}
+            className={`text-left rounded-xl border p-3 shadow-rec-card transition ${
+              appliedFilters.status === st.key
+                ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                : 'border-border-subtle bg-surface-white hover:border-primary/40'
+            }`}
+          >
+            <div className="text-[10px] font-bold uppercase tracking-wider text-text-muted">{st.label}</div>
+            <div className="text-xl font-extrabold text-primary-container mt-1">{st.value}</div>
+          </button>
         ))}
       </div>
 
@@ -640,22 +846,23 @@ export function FacultyCertificatesPage() {
         </div>
       </form>
 
-      {/* Status Tabs */}
-      <div className="flex flex-wrap gap-1.5">
+      {/* Certificate Status Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5">
         {[
-          { key: 'all', label: 'All' },
-          { key: 'awaiting_upload', label: 'Awaiting Upload' },
-          { key: 'pending_verification', label: 'Pending Verification' },
-          { key: 'verified', label: 'Verified' },
-          { key: 'rejected', label: 'Rejected' },
-          { key: 'resubmission_required', label: 'Resubmission Required' },
+          { key: 'all', label: `All (${stats.total})` },
+          { key: 'awaiting_upload', label: `Awaiting Upload (${stats.awaiting_upload})` },
+          { key: 'pending_verification', label: `Pending Verification (${stats.pending_verification})` },
+          { key: 'verified', label: `Verified (${stats.verified})` },
+          { key: 'rejected', label: `Rejected (${stats.rejected})` },
+          { key: 'resubmission_required', label: `Resubmission Required (${stats.resubmission_required})` },
+          { key: 'exempted_by_admin', label: `Exempted by Admin (${stats.exempted_by_admin})` },
         ].map((tab) => (
           <button
             key={tab.key}
             type="button"
-            onClick={() => setStatusFilter(tab.key)}
+            onClick={() => applyCertFilterPatch({ status: tab.key }, true)}
             className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
-              statusFilter === tab.key
+              appliedFilters.status === tab.key
                 ? 'bg-primary text-white shadow-sm'
                 : 'bg-surface-white border border-border-subtle text-text-secondary hover:bg-primary/5'
             }`}
@@ -665,22 +872,52 @@ export function FacultyCertificatesPage() {
         ))}
       </div>
 
-      {/* Filters & Exports */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex-1 min-w-[260px]">
-          <AdvancedFilters
-            value={filters}
-            onChange={setFilters}
-            matchingCount={filteredCerts.length}
-            extraContent={
-              <div className="flex flex-wrap gap-2">
+      {/* Dedicated Certificate Search & Advanced Filters */}
+      <div className="rounded-2xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="h-4 w-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <Input
+              aria-label="Search certificates"
+              placeholder="Search by Student Name, Register No (e.g. 132), Roll No, Event Name, OD Pass ID, or Faculty..."
+              value={draftFilters.search}
+              onChange={(e) => applyCertFilterPatch({ search: e.target.value }, true)}
+              className="pl-9 w-full"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="lavender" className="h-9 px-3 text-xs font-bold">
+              {filteredCerts.length} of {allCerts.length} matching
+            </Badge>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setAdvancedOpen((v) => !v)}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              Filters
+              {advancedOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={handleClearFilters}>
+              <X className="h-4 w-4" />
+              Clear All
+            </Button>
+          </div>
+        </div>
+
+        {advancedOpen && (
+          <div className="border-t border-border-subtle pt-3 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div>
+                <Label className="text-[11px]">Certificate Status</Label>
                 <select
-                  aria-label="Submission Status Filter"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="h-9 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                  aria-label="Certificate Verification Status"
+                  value={draftFilters.status}
+                  onChange={(e) => applyCertFilterPatch({ status: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
                 >
-                  <option value="all">All Statuses</option>
+                  <option value="all">All Certificate Statuses</option>
                   <option value="awaiting_upload">Awaiting Upload</option>
                   <option value="pending_verification">Pending Verification</option>
                   <option value="verified">Verified</option>
@@ -688,11 +925,42 @@ export function FacultyCertificatesPage() {
                   <option value="resubmission_required">Resubmission Required</option>
                   <option value="exempted_by_admin">Exempted by Admin</option>
                 </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Original OD Approval Status</Label>
                 <select
-                  aria-label="Drive Sync Status Filter"
-                  value={driveFilter}
-                  onChange={(e) => setDriveFilter(e.target.value)}
-                  className="h-9 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                  aria-label="OD Approval Status"
+                  value={draftFilters.odStatus}
+                  onChange={(e) => applyCertFilterPatch({ odStatus: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All OD Statuses</option>
+                  {filterOptions.odStatuses.map((s) => (
+                    <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">OD Eligibility / Restriction</Label>
+                <select
+                  aria-label="OD Eligibility Status"
+                  value={draftFilters.eligibilityStatus}
+                  onChange={(e) => applyCertFilterPatch({ eligibilityStatus: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All Eligibility States</option>
+                  <option value="eligible">Eligible</option>
+                  <option value="restricted">Restricted</option>
+                  <option value="penalty_active">Active 7-Day Penalty</option>
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Google Drive Sync</Label>
+                <select
+                  aria-label="Drive Sync Status"
+                  value={draftFilters.driveStatus}
+                  onChange={(e) => applyCertFilterPatch({ driveStatus: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
                 >
                   <option value="all">All Drive States</option>
                   <option value="synced">Synced</option>
@@ -701,9 +969,162 @@ export function FacultyCertificatesPage() {
                   <option value="not_configured">Not Configured</option>
                 </select>
               </div>
-            }
-          />
-        </div>
+              <div>
+                <Label className="text-[11px]">Academic Year</Label>
+                <select
+                  aria-label="Academic Year"
+                  value={draftFilters.academicYear}
+                  onChange={(e) => applyCertFilterPatch({ academicYear: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All Academic Years</option>
+                  {filterOptions.academicYears.map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Year of Study</Label>
+                <select
+                  aria-label="Year of Study"
+                  value={draftFilters.yearOfStudy}
+                  onChange={(e) => applyCertFilterPatch({ yearOfStudy: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All Years</option>
+                  {filterOptions.yearsOfStudy.map((v) => (
+                    <option key={v} value={v}>Year {v}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Semester</Label>
+                <select
+                  aria-label="Semester"
+                  value={draftFilters.semester}
+                  onChange={(e) => applyCertFilterPatch({ semester: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All Semesters</option>
+                  {filterOptions.semesters.map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Section</Label>
+                <select
+                  aria-label="Section"
+                  value={draftFilters.section}
+                  onChange={(e) => applyCertFilterPatch({ section: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All Sections</option>
+                  {filterOptions.sections.map((v) => (
+                    <option key={v} value={v}>Section {v}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Event Name</Label>
+                <select
+                  aria-label="Event Name"
+                  value={draftFilters.eventName}
+                  onChange={(e) => applyCertFilterPatch({ eventName: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All Events</option>
+                  {filterOptions.eventNames.map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Event Category</Label>
+                <select
+                  aria-label="Event Category"
+                  value={draftFilters.eventCategory}
+                  onChange={(e) => applyCertFilterPatch({ eventCategory: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All Categories</option>
+                  {filterOptions.eventCategories.map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-[11px]">Organizing Faculty</Label>
+                <select
+                  aria-label="Organizing Faculty"
+                  value={draftFilters.organizingFaculty}
+                  onChange={(e) => applyCertFilterPatch({ organizingFaculty: e.target.value })}
+                  className="h-9 w-full rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="all">All Organizing Faculty</option>
+                  {filterOptions.faculties.map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <Label className="text-[11px]">Event From</Label>
+                  <Input
+                    type="date"
+                    value={draftFilters.eventDateFrom}
+                    onChange={(e) => applyCertFilterPatch({ eventDateFrom: e.target.value })}
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Event To</Label>
+                  <Input
+                    type="date"
+                    value={draftFilters.eventDateTo}
+                    onChange={(e) => applyCertFilterPatch({ eventDateTo: e.target.value })}
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <Label className="text-[11px]">Submitted From</Label>
+                  <Input
+                    type="date"
+                    value={draftFilters.subDateFrom}
+                    onChange={(e) => applyCertFilterPatch({ subDateFrom: e.target.value })}
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Submitted To</Label>
+                  <Input
+                    type="date"
+                    value={draftFilters.subDateTo}
+                    onChange={(e) => applyCertFilterPatch({ subDateTo: e.target.value })}
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={handleClearFilters}>
+                Clear All
+              </Button>
+              <Button type="button" size="sm" onClick={handleApplyFilters}>
+                Apply Filters
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Organized Export Toolbar */}
+      <div className="rounded-2xl border border-border-subtle bg-surface-white px-4 py-3 shadow-rec-card flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold text-text-muted">
+          Exports include all {filteredCerts.length} filtered record(s)
+        </span>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="outline" onClick={() => void handleExport('csv')}>
             <Download className="h-4 w-4" />
@@ -731,6 +1152,8 @@ export function FacultyCertificatesPage() {
       {/* Submissions List */}
       {certsQuery.isLoading ? (
         <CardSkeleton count={3} />
+      ) : certsQuery.isError ? (
+        <ErrorStateCard message={extractErrorMessage(certsQuery.error)} onRetry={() => certsQuery.refetch()} />
       ) : filteredCerts.length === 0 ? (
         <EmptyStateCard
           title="No Certificate Submissions Found"
@@ -738,7 +1161,7 @@ export function FacultyCertificatesPage() {
         />
       ) : (
         <div className="space-y-3">
-          {filteredCerts.map((row) => (
+          {pagedCerts.map((row) => (
             <div
               key={row.id}
               className="rounded-2xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3"
@@ -870,6 +1293,37 @@ export function FacultyCertificatesPage() {
               </div>
             </div>
           ))}
+          {totalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <span className="text-xs text-text-muted">
+                Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filteredCerts.length)} of{' '}
+                {filteredCerts.length}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <span className="text-xs font-bold">
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

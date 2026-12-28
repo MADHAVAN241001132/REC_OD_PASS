@@ -177,16 +177,26 @@ export function AdminCertificateControlCentre() {
   const filteredSubs = useMemo(() => {
     const q = filters.search.trim().toLowerCase();
     return subs.filter((s) => {
-      if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+      const norm =
+        s.status === 'pending_upload'
+          ? 'awaiting_upload'
+          : s.status === 'submitted'
+            ? 'pending_verification'
+            : s.status;
+      if (statusFilter !== 'all' && norm !== statusFilter) return false;
+      if (filters.section && (s.students?.section || '') !== filters.section) return false;
+      if (filters.fromDate && s.event_date < filters.fromDate) return false;
+      if (filters.toDate && s.event_date > filters.toDate) return false;
       if (!q) return true;
       return (
         (s.students?.full_name || '').toLowerCase().includes(q) ||
         (s.students?.register_no || '').toLowerCase().includes(q) ||
+        (s.students?.roll_no || '').toLowerCase().includes(q) ||
         (s.od_pass_id || '').toLowerCase().includes(q) ||
         s.event_name.toLowerCase().includes(q)
       );
     });
-  }, [subs, statusFilter, filters.search]);
+  }, [subs, statusFilter, filters.search, filters.section, filters.fromDate, filters.toDate]);
 
   async function handleSyncNow() {
     setSyncing(true);

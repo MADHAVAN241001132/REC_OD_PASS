@@ -67,9 +67,9 @@ export function registerPdfStudioListener(listener: PdfStudioListener | null): (
   };
 }
 
-const REC_LOGO_ASPECT = 198 / 82;
+export const REC_LOGO_ASPECT = 198 / 82;
 
-async function loadOfficialLogoDataUrl(): Promise<string | null> {
+export async function loadOfficialLogoDataUrl(): Promise<string | null> {
   try {
     const res = await fetch('/branding/rec-logo.png');
     if (!res.ok) return null;
@@ -85,7 +85,7 @@ async function loadOfficialLogoDataUrl(): Promise<string | null> {
   }
 }
 
-function buildRoleMetaPairs(ctx: RoleReportHeaderContext): Array<[string, string]> {
+export function buildRoleMetaPairs(ctx: RoleReportHeaderContext): Array<[string, string]> {
   const pairs: Array<[string, string]> = [];
   if (ctx.role === 'student') {
     pairs.push(['Student Name', ctx.generatedBy]);
@@ -172,7 +172,7 @@ function buildRoleMetaPairs(ctx: RoleReportHeaderContext): Array<[string, string
   return pairs;
 }
 
-function estimateColumnWidthMm(
+export function estimateColumnWidthMm(
   col: UnifiedExportColumn,
   rows: Array<Record<string, unknown>>,
 ): number {
