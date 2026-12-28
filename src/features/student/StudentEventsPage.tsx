@@ -4,6 +4,8 @@ import { toast } from 'sonner';
 import { Calendar, CheckCircle2, Clock, Image as ImageIcon, Lock, MapPin, Sparkles, Users } from 'lucide-react';
 import { AppShell } from '@/layouts/AppShell';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { useStudentOdEligibility } from '@/hooks/useStudentOdEligibility';
+import { OdEligibilityRestrictionModal } from '@/components/shared/OdEligibilityRestrictionModal';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -66,7 +68,14 @@ export function StudentEventsPage() {
     }
   };
 
+  const eligibilityQuery = useStudentOdEligibility();
+  const [eligModalOpen, setEligModalOpen] = useState(false);
+
   const handleRegister = async (eventId: string) => {
+    if (eligibilityQuery.data && !eligibilityQuery.data.eligible) {
+      setEligModalOpen(true);
+      return;
+    }
     try {
       const { error } = await supabase.rpc('student_register_for_event', {
         p_event_id: eventId,
@@ -387,6 +396,14 @@ export function StudentEventsPage() {
               );
             })}
           </div>
+        )}
+
+        {eligibilityQuery.data && (
+          <OdEligibilityRestrictionModal
+            open={eligModalOpen}
+            onOpenChange={setEligModalOpen}
+            eligibility={eligibilityQuery.data}
+          />
         )}
 
         <Dialog open={Boolean(posterModal)} onOpenChange={(o) => !o && setPosterModal(null)}>

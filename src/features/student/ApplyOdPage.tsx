@@ -12,6 +12,8 @@ import { TimePicker12h } from '@/components/shared/TimePicker12h';
 import { FileUploadCard } from '@/components/shared/FileUploadCard';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { useStudentOdEligibility } from '@/hooks/useStudentOdEligibility';
+import { OdEligibilityRestrictionModal } from '@/components/shared/OdEligibilityRestrictionModal';
 import { MAX_PROOF_SIZE_BYTES } from '@/lib/constants';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import {
@@ -136,9 +138,16 @@ export function ApplyOdPage() {
     }
   }, [mode, startDate]);
 
+  const eligibilityQuery = useStudentOdEligibility();
+  const [eligModalOpen, setEligModalOpen] = useState(false);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (eligibilityQuery.data && !eligibilityQuery.data.eligible) {
+      setEligModalOpen(true);
+      return;
+    }
     if (endDate < startDate) {
       toast.error('End date cannot precede start date.');
       return;
@@ -280,6 +289,26 @@ export function ApplyOdPage() {
           icon={FilePlus2}
           variant="compact"
         />
+
+        {eligibilityQuery.data && !eligibilityQuery.data.eligible && (
+          <div className="rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-900 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-extrabold">OD Application Restricted</p>
+              <p className="text-xs mt-0.5">{eligibilityQuery.data.message}</p>
+            </div>
+            <Button type="button" size="sm" variant="destructive" onClick={() => setEligModalOpen(true)}>
+              View Details
+            </Button>
+          </div>
+        )}
+
+        {eligibilityQuery.data && (
+          <OdEligibilityRestrictionModal
+            open={eligModalOpen}
+            onOpenChange={setEligModalOpen}
+            eligibility={eligibilityQuery.data}
+          />
+        )}
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Choice Cards: Advance OD vs Retrospective OD */}
         <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -23,6 +23,13 @@ interface SettingsFormState {
   max_reapply_attempts: number;
   hod_revocation_limit_hours: number;
   temp_password_policy: string;
+  cert_compliance_enabled: boolean;
+  cert_grace_period_days: number;
+  cert_rejection_penalty_days: number;
+  cert_max_upload_files: number;
+  cert_block_event_registration: boolean;
+  cert_block_advance_od: boolean;
+  cert_block_retrospective_od: boolean;
 }
 
 const DEFAULT_FORM: SettingsFormState = {
@@ -34,6 +41,13 @@ const DEFAULT_FORM: SettingsFormState = {
   max_reapply_attempts: 2,
   hod_revocation_limit_hours: 24,
   temp_password_policy: 'Rec@2026',
+  cert_compliance_enabled: true,
+  cert_grace_period_days: 0,
+  cert_rejection_penalty_days: 7,
+  cert_max_upload_files: 3,
+  cert_block_event_registration: true,
+  cert_block_advance_od: true,
+  cert_block_retrospective_od: true,
 };
 
 function parseBool(v: unknown, fallback: boolean): boolean {
@@ -99,6 +113,13 @@ export function SystemSettingsPage() {
       max_reapply_attempts: Number(map.get('max_reapply_attempts') ?? 2),
       hod_revocation_limit_hours: Number(map.get('hod_revocation_limit_hours') ?? 24),
       temp_password_policy: String(map.get('temp_password_policy') ?? 'Rec@2026').replace(/"/g, ''),
+      cert_compliance_enabled: parseBool(map.get('cert_compliance_enabled'), true),
+      cert_grace_period_days: Number(map.get('cert_grace_period_days') ?? 0),
+      cert_rejection_penalty_days: Number(map.get('cert_rejection_penalty_days') ?? 7),
+      cert_max_upload_files: Number(map.get('cert_max_upload_files') ?? 3),
+      cert_block_event_registration: parseBool(map.get('cert_block_event_registration'), true),
+      cert_block_advance_od: parseBool(map.get('cert_block_advance_od'), true),
+      cert_block_retrospective_od: parseBool(map.get('cert_block_retrospective_od'), true),
     };
     setForm(loaded);
     setInitialForm(loaded);
@@ -124,6 +145,13 @@ export function SystemSettingsPage() {
           max_reapply_attempts: form.max_reapply_attempts,
           hod_revocation_limit_hours: form.hod_revocation_limit_hours,
           temp_password_policy: form.temp_password_policy,
+          cert_compliance_enabled: form.cert_compliance_enabled,
+          cert_grace_period_days: form.cert_grace_period_days,
+          cert_rejection_penalty_days: form.cert_rejection_penalty_days,
+          cert_max_upload_files: form.cert_max_upload_files,
+          cert_block_event_registration: form.cert_block_event_registration,
+          cert_block_advance_od: form.cert_block_advance_od,
+          cert_block_retrospective_od: form.cert_block_retrospective_od,
         },
       });
       if (error) throw error;
@@ -362,6 +390,116 @@ export function SystemSettingsPage() {
                   <p className="text-[11px] text-text-muted">
                     First-login password change is mandatory for all imported accounts.
                   </p>
+                </div>
+              </div>
+            </section>
+
+            {/* 4. Certificate Compliance & OD Eligibility Policies */}
+            <section className="rounded-xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4">
+              <h3 className="text-sm font-extrabold uppercase tracking-wider text-primary">
+                4. Certificate Compliance &amp; OD Eligibility Policies
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <label className="flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface-container-low p-4 cursor-pointer">
+                  <div>
+                    <span className="block text-sm font-bold text-text-primary">
+                      Enforce Mandatory Post-OD Certificate Compliance
+                    </span>
+                    <span className="block text-xs text-text-muted mt-0.5">
+                      Automatically restrict new OD applications until completed OD certificates are verified or exempted.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={form.cert_compliance_enabled}
+                    onChange={(e) => setForm((f) => ({ ...f, cert_compliance_enabled: e.target.checked }))}
+                    className="h-5 w-5 accent-[#681B91] mt-0.5 shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface-container-low p-4 cursor-pointer">
+                  <div>
+                    <span className="block text-sm font-bold text-text-primary">
+                      Block New Event Self-Registrations
+                    </span>
+                    <span className="block text-xs text-text-muted mt-0.5">
+                      Prevent restricted students from registering for new OD events.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={form.cert_block_event_registration}
+                    onChange={(e) => setForm((f) => ({ ...f, cert_block_event_registration: e.target.checked }))}
+                    className="h-5 w-5 accent-[#681B91] mt-0.5 shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface-container-low p-4 cursor-pointer">
+                  <div>
+                    <span className="block text-sm font-bold text-text-primary">
+                      Block Individual Advance OD
+                    </span>
+                    <span className="block text-xs text-text-muted mt-0.5">
+                      Prevent restricted students from submitting Advance OD requests.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={form.cert_block_advance_od}
+                    onChange={(e) => setForm((f) => ({ ...f, cert_block_advance_od: e.target.checked }))}
+                    className="h-5 w-5 accent-[#681B91] mt-0.5 shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-start justify-between gap-4 rounded-xl border border-border-subtle bg-surface-container-low p-4 cursor-pointer">
+                  <div>
+                    <span className="block text-sm font-bold text-text-primary">
+                      Block Individual Retrospective OD
+                    </span>
+                    <span className="block text-xs text-text-muted mt-0.5">
+                      Prevent restricted students from submitting Retrospective OD requests.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={form.cert_block_retrospective_od}
+                    onChange={(e) => setForm((f) => ({ ...f, cert_block_retrospective_od: e.target.checked }))}
+                    className="h-5 w-5 accent-[#681B91] mt-0.5 shrink-0"
+                  />
+                </label>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="cert-penalty-days">Rejection Penalty Duration (Days)</Label>
+                  <Input
+                    id="cert-penalty-days"
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={form.cert_rejection_penalty_days}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        cert_rejection_penalty_days: Math.max(1, Number(e.target.value) || 7),
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="cert-grace-days">Upload Grace Period After OD End (Days)</Label>
+                  <Input
+                    id="cert-grace-days"
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={form.cert_grace_period_days}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        cert_grace_period_days: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                  />
                 </div>
               </div>
             </section>

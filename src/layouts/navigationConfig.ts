@@ -45,6 +45,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
     { label: 'Timetable Engine', to: '/admin/academic/timetable', icon: CalendarClock },
     { label: 'Bulk Import', to: '/admin/academic/import', icon: Upload },
     { label: 'OD Records', to: '/admin/od-records', icon: ClipboardList },
+    { label: 'Certificate & OD Restrictions', to: '/admin/certificate-restrictions', icon: ShieldAlert },
     { label: 'Event Records', to: '/admin/events', icon: Sparkles },
     { label: 'Notification Logs', to: '/admin/notification-logs', icon: Bell, mobilePrimary: true },
     { label: 'Audit Logs', to: '/admin/audit-logs', icon: Activity },

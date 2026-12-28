@@ -18,6 +18,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
 import { exportRecordsToCsv, sanitizeSpreadsheetCell } from '@/utils/spreadsheet';
+import { buildCombinedOfflineCertificatesPdf } from '@/utils/certificatePdfExport';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -47,7 +48,15 @@ interface CertRow {
   event_category: string | null;
   event_date: string;
   responsible_user_id: string | null;
-  status: 'pending_upload' | 'submitted' | 'verified' | 'resubmission_required';
+  status:
+    | 'awaiting_upload'
+    | 'pending_upload'
+    | 'pending_verification'
+    | 'submitted'
+    | 'verified'
+    | 'rejected'
+    | 'resubmission_required'
+    | 'exempted_by_admin';
   remarks: string | null;
   submitted_at: string | null;
   reviewed_at: string | null;
@@ -91,6 +100,7 @@ export function FacultyCertificatesPage() {
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<{ name: string; mime: string; url: string } | null>(null);
   const [resubmitTarget, setResubmitTarget] = useState<CertRow | null>(null);
+  const [decisionMode, setDecisionMode] = useState<'reject' | 'request_resubmission'>('reject');
   const [resubmitRemarks, setResubmitRemarks] = useState('');
   const [historySubId, setHistorySubId] = useState<string | null>(null);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
@@ -216,36 +226,12 @@ export function FacultyCertificatesPage() {
 
   async function handleVerifyCertificate(row: CertRow) {
     try {
-      const { error } = await supabase
-        .from('event_certificate_submissions')
-        .update({
-          status: 'verified',
-          reviewed_by: user!.id,
-          reviewed_at: new Date().toISOString(),
-          remarks: 'Verified by authority.',
-        })
-        .eq('id', row.id);
-      if (error) throw error;
-
-      await supabase.from('event_certificate_history').insert({
-        submission_id: row.id,
-        action: 'Certificate Verified',
-        actor_user_id: user!.id,
-        actor_name: user!.full_name,
-        remarks: 'Approved & verified',
+      const { error } = await supabase.rpc('review_certificate_submission', {
+        p_submission_id: row.id,
+        p_decision: 'verify',
+        p_remarks: 'Verified by Event Head.',
       });
-
-      if (row.students?.user_id) {
-        await supabase.from('notifications').insert({
-          user_id: row.students.user_id,
-          category: 'event_status',
-          title: 'Event Certificate Verified',
-          message: `Your certificate submission for "${row.event_name}" has been verified.`,
-          action_url: '/student/certificates',
-          related_entity_type: 'event_certificate_submissions',
-          related_entity_id: row.id,
-        });
-      }
+      if (error) throw error;
       toast.success('Certificate verified.');
       await queryClient.invalidateQueries({ queryKey: ['faculty-cert-submissions'] });
     } catch (err) {
@@ -256,41 +242,21 @@ export function FacultyCertificatesPage() {
   async function handleRequestResubmission(e: React.FormEvent) {
     e.preventDefault();
     if (!resubmitTarget || !resubmitRemarks.trim()) {
-      toast.error('Remarks are required when requesting resubmission.');
+      toast.error('A reason / remark is mandatory.');
       return;
     }
     try {
-      const { error } = await supabase
-        .from('event_certificate_submissions')
-        .update({
-          status: 'resubmission_required',
-          reviewed_by: user!.id,
-          reviewed_at: new Date().toISOString(),
-          remarks: resubmitRemarks.trim(),
-        })
-        .eq('id', resubmitTarget.id);
-      if (error) throw error;
-
-      await supabase.from('event_certificate_history').insert({
-        submission_id: resubmitTarget.id,
-        action: 'Resubmission Requested',
-        actor_user_id: user!.id,
-        actor_name: user!.full_name,
-        remarks: resubmitRemarks.trim(),
+      const { error } = await supabase.rpc('review_certificate_submission', {
+        p_submission_id: resubmitTarget.id,
+        p_decision: decisionMode,
+        p_remarks: resubmitRemarks.trim(),
       });
-
-      if (resubmitTarget.students?.user_id) {
-        await supabase.from('notifications').insert({
-          user_id: resubmitTarget.students.user_id,
-          category: 'event_status',
-          title: 'Certificate Resubmission Required',
-          message: `Resubmission requested for "${resubmitTarget.event_name}": ${resubmitRemarks.trim()}`,
-          action_url: '/student/certificates',
-          related_entity_type: 'event_certificate_submissions',
-          related_entity_id: resubmitTarget.id,
-        });
-      }
-      toast.success('Resubmission requested.');
+      if (error) throw error;
+      toast.success(
+        decisionMode === 'reject'
+          ? 'Certificate rejected and 7-day OD eligibility penalty applied.'
+          : 'Resubmission requested.',
+      );
       setResubmitTarget(null);
       setResubmitRemarks('');
       await queryClient.invalidateQueries({ queryKey: ['faculty-cert-submissions'] });
@@ -310,7 +276,7 @@ export function FacultyCertificatesPage() {
     setPreviewFile({ name, mime, url: data.signedUrl });
   }
 
-  async function handleExport(kind: 'pdf' | 'excel' | 'csv') {
+  async function handleExport(kind: 'pdf_online' | 'pdf_combined' | 'excel' | 'csv') {
     if (kind === 'csv') {
       exportRecordsToCsv(
         'rec_certificate_report',
@@ -363,8 +329,20 @@ export function FacultyCertificatesPage() {
       { key: 'c2', header: 'Certificate 2' },
       { key: 'c3', header: 'Certificate 3' },
     ];
-    const rows = filteredCerts.map((c) => {
+    const cellLinks: Record<number, Record<string, string>> = {};
+    const rows = filteredCerts.map((c, idx) => {
       const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
+      const f1 = files.find((f) => f.file_slot === 1);
+      const f2 = files.find((f) => f.file_slot === 2);
+      const f3 = files.find((f) => f.file_slot === 3);
+      if (kind === 'pdf_online') {
+        const rowLinks: Record<string, string> = {};
+        if (f1) rowLinks.c1 = `https://rec-od-pass.vercel.app/certificates/view/${c.id}?slot=1`;
+        if (f2) rowLinks.c2 = `https://rec-od-pass.vercel.app/certificates/view/${c.id}?slot=2`;
+        if (f3) rowLinks.c3 = `https://rec-od-pass.vercel.app/certificates/view/${c.id}?slot=3`;
+        cellLinks[idx] = rowLinks;
+      }
+      const isPdfMode = kind === 'pdf_online' || kind === 'pdf_combined';
       return {
         name: c.students?.full_name || '-',
         reg: c.students?.register_no || c.students?.roll_no || '-',
@@ -382,26 +360,52 @@ export function FacultyCertificatesPage() {
         status: c.status,
         drive: c.drive_sync_status,
         remarks: c.remarks || '-',
-        c1: files.find((f) => f.file_slot === 1)?.file_name || '-',
-        c2: files.find((f) => f.file_slot === 2)?.file_name || '-',
-        c3: files.find((f) => f.file_slot === 3)?.file_name || '-',
+        c1: f1 ? (isPdfMode ? 'Open Certificate 1' : f1.file_name) : '-',
+        c2: f2 ? (isPdfMode ? 'Open Certificate 2' : f2.file_name) : '-',
+        c3: f3 ? (isPdfMode ? 'Open Certificate 3' : f3.file_name) : '-',
       };
     });
+
+    const attachments = filteredCerts.map((c) => ({
+      submissionId: c.id,
+      studentName: c.students?.full_name || '-',
+      registerNo: c.students?.register_no || c.students?.roll_no || '-',
+      odPassId: c.od_pass_id || '-',
+      eventName: c.event_name,
+      eventDate: c.event_date,
+      files: [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot),
+    }));
+
     const exportOpts = {
       reportTitle: 'Post-Event Certificates Report',
-      filename: kind === 'excel' ? 'event_certificates_report.xlsx' : 'event_certificates_report.pdf',
+      filename:
+        kind === 'excel'
+          ? 'event_certificates_report.xlsx'
+          : kind === 'pdf_combined'
+            ? 'event_certificates_combined_offline.pdf'
+            : 'event_certificates_report.pdf',
       context: {
         role: user?.role || 'event_head',
         generatedBy: user?.full_name || 'Event Head',
         department: 'Information Technology',
         reportingPeriod: 'Semester 6 (2026–2027)',
         totalRecords: rows.length,
-        appliedFilters: [statusFilter !== 'all' ? `Status=${statusFilter}` : null, driveFilter !== 'all' ? `Drive=${driveFilter}` : null]
-          .filter(Boolean)
-          .join(', ') || 'None',
+        appliedFilters:
+          [statusFilter !== 'all' ? `Status=${statusFilter}` : null, driveFilter !== 'all' ? `Drive=${driveFilter}` : null]
+            .filter(Boolean)
+            .join(', ') || 'None',
       },
       columns,
       rows,
+      ...(kind === 'pdf_online' ? { cellLinks } : {}),
+      ...(kind === 'pdf_combined'
+        ? {
+            customPdfBuilder: (studioOpts: Parameters<typeof buildCombinedOfflineCertificatesPdf>[0]) =>
+              buildCombinedOfflineCertificatesPdf(studioOpts, attachments, (msg) => setZipProgress(msg)).finally(() =>
+                setZipProgress(null),
+              ),
+          }
+        : {}),
     };
     if (kind === 'excel') {
       await exportUnifiedReportExcel(exportOpts);
@@ -452,8 +456,6 @@ export function FacultyCertificatesPage() {
       const failedDownloads: string[] = [];
       let processed = 0;
 
-      const usedEventFolders = new Map<string, string>();
-      const usedStudentFolders = new Map<string, string>();
       const cleanSeg = (s: string) =>
         s
           .replace(/[^A-Za-z0-9_-]/g, '_')
@@ -465,24 +467,8 @@ export function FacultyCertificatesPage() {
         processed++;
         setZipProgress(`Packaging ${processed}/${filteredCerts.length}...`);
 
-        const baseEvKey = `${cleanSeg(c.event_name)}_${cleanSeg(c.event_date)}`;
-        const evKeyId = String(c.event_id || c.id);
-        let evFolder = baseEvKey;
-        if (usedEventFolders.has(baseEvKey) && usedEventFolders.get(baseEvKey) !== evKeyId) {
-          evFolder = `${baseEvKey}_${evKeyId.slice(0, 6)}`;
-        } else {
-          usedEventFolders.set(baseEvKey, evKeyId);
-        }
-
-        const regOrRoll = cleanSeg(c.students?.register_no || c.students?.roll_no || 'STUDENT');
-        const stuName = cleanSeg(c.students?.full_name || 'Student');
-        const baseStuKey = `${evFolder}/${regOrRoll}_${stuName}`;
-        let stuFolder = `${regOrRoll}_${stuName}`;
-        if (usedStudentFolders.has(baseStuKey) && usedStudentFolders.get(baseStuKey) !== String(c.id)) {
-          stuFolder = `${stuFolder}_${String(c.id).slice(0, 6)}`;
-        } else {
-          usedStudentFolders.set(baseStuKey, String(c.id));
-        }
+        const regSeg = cleanSeg(c.students?.register_no || c.students?.roll_no || 'STUDENT');
+        const passSeg = cleanSeg(c.od_pass_id || `SUB_${String(c.id).slice(0, 8)}`);
 
         const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
         const relPaths: Record<number, string> = {};
@@ -497,11 +483,11 @@ export function FacultyCertificatesPage() {
           }
           const rawExt = f.file_name.split('.').pop()?.toLowerCase() || 'pdf';
           const ext = ['pdf', 'jpg', 'jpeg', 'png'].includes(rawExt) ? rawExt : 'pdf';
-          const fileName = `Certificate_${String(f.file_slot).padStart(2, '0')}.${ext}`;
-          const relPath = `Certificates/${evFolder}/${stuFolder}/${fileName}`;
+          const fileName = `${passSeg}_Certificate_${String(f.file_slot).padStart(2, '0')}.${ext}`;
+          const relPath = `Certificates/${regSeg}/${fileName}`;
           zip.file(relPath, await blob.arrayBuffer());
-          // Store Windows-native relative backslash path (no URI encoding) matching Microsoft Excel OOXML output
-          relPaths[f.file_slot] = relPath.replace(/\//g, '\\');
+          // Standard OOXML relative URI with forward slashes and Windows-safe ASCII filename
+          relPaths[f.file_slot] = relPath;
         }
 
         const row = ws.addRow([
@@ -560,9 +546,9 @@ export function FacultyCertificatesPage() {
         '├── Certificate_Report.xlsx',
         '├── Instructions.txt',
         '└── Certificates/',
-        '    └── <Event_Name_Event_Date>/',
-        '        └── <Register_Number_Student_Name>/',
-        '            ├── Certificate_01.pdf',
+        '    └── <Register_Number>/',
+        '        ├── <OD_Pass_ID>_Certificate_01.pdf',
+        '        ├── <OD_Pass_ID>_Certificate_02.jpg',
         '            ├── Certificate_02.jpg',
         '            └── Certificate_03.png',
       ].join('\r\n');
@@ -654,6 +640,31 @@ export function FacultyCertificatesPage() {
         </div>
       </form>
 
+      {/* Status Tabs */}
+      <div className="flex flex-wrap gap-1.5">
+        {[
+          { key: 'all', label: 'All' },
+          { key: 'awaiting_upload', label: 'Awaiting Upload' },
+          { key: 'pending_verification', label: 'Pending Verification' },
+          { key: 'verified', label: 'Verified' },
+          { key: 'rejected', label: 'Rejected' },
+          { key: 'resubmission_required', label: 'Resubmission Required' },
+        ].map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setStatusFilter(tab.key)}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+              statusFilter === tab.key
+                ? 'bg-primary text-white shadow-sm'
+                : 'bg-surface-white border border-border-subtle text-text-secondary hover:bg-primary/5'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* Filters & Exports */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex-1 min-w-[260px]">
@@ -670,10 +681,12 @@ export function FacultyCertificatesPage() {
                   className="h-9 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold"
                 >
                   <option value="all">All Statuses</option>
-                  <option value="pending_upload">Pending Upload</option>
-                  <option value="submitted">Submitted</option>
+                  <option value="awaiting_upload">Awaiting Upload</option>
+                  <option value="pending_verification">Pending Verification</option>
                   <option value="verified">Verified</option>
+                  <option value="rejected">Rejected</option>
                   <option value="resubmission_required">Resubmission Required</option>
+                  <option value="exempted_by_admin">Exempted by Admin</option>
                 </select>
                 <select
                   aria-label="Drive Sync Status Filter"
@@ -700,13 +713,17 @@ export function FacultyCertificatesPage() {
             <FileSpreadsheet className="h-4 w-4" />
             Excel
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => void handleExport('pdf')}>
+          <Button type="button" size="sm" variant="outline" onClick={() => void handleExport('pdf_online')}>
             <FileText className="h-4 w-4" />
-            PDF
+            PDF (Online Links)
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={Boolean(zipProgress)} onClick={() => void handleExport('pdf_combined')}>
+            <FileText className="h-4 w-4" />
+            {zipProgress || 'Combined Offline PDF'}
           </Button>
           <Button type="button" size="sm" disabled={Boolean(zipProgress)} onClick={() => void handleExportZip()}>
             <Archive className="h-4 w-4" />
-            {zipProgress || 'Download Report & Certificates (ZIP)'}
+            {zipProgress || 'Excel + Certificates (ZIP)'}
           </Button>
         </div>
       </div>
@@ -814,23 +831,38 @@ export function FacultyCertificatesPage() {
                       Sync to Drive
                     </Button>
                   )}
-                  {row.status === 'submitted' && (
+                  {(row.status === 'pending_verification' || row.status === 'submitted') && (
                     <>
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
                         onClick={() => {
+                          setDecisionMode('request_resubmission');
+                          setResubmitTarget(row);
+                          setResubmitRemarks('');
+                        }}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 text-amber-600" />
+                        Request Resubmission
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="border-red-300 text-red-700 hover:bg-red-50"
+                        onClick={() => {
+                          setDecisionMode('reject');
                           setResubmitTarget(row);
                           setResubmitRemarks('');
                         }}
                       >
                         <XCircle className="h-3.5 w-3.5 text-red-600" />
-                        Request Resubmission
+                        Reject (7-Day Penalty)
                       </Button>
                       <Button type="button" size="sm" onClick={() => handleVerifyCertificate(row)}>
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        Verify Certificate
+                        Verify
                       </Button>
                     </>
                   )}
@@ -850,18 +882,28 @@ export function FacultyCertificatesPage() {
         url={previewFile?.url ?? null}
       />
 
-      {/* Resubmission Modal */}
+      {/* Reject / Resubmission Modal */}
       <Dialog open={Boolean(resubmitTarget)} onOpenChange={(o) => !o && setResubmitTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Request Certificate Resubmission</DialogTitle>
+            <DialogTitle>
+              {decisionMode === 'reject'
+                ? 'Reject Certificate & Apply 7-Day Penalty'
+                : 'Request Certificate Resubmission'}
+            </DialogTitle>
             <DialogDescription>
-              Provide clear remarks for {resubmitTarget?.students?.full_name}.
+              {decisionMode === 'reject'
+                ? `Rejecting ${resubmitTarget?.students?.full_name}'s certificate will restrict their OD eligibility for 7 days. Provide a clear mandatory reason.`
+                : `Provide clear remarks for ${resubmitTarget?.students?.full_name}.`}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleRequestResubmission} className="space-y-3">
             <Input
-              placeholder="Reason for requesting resubmission..."
+              placeholder={
+                decisionMode === 'reject'
+                  ? 'Mandatory rejection reason...'
+                  : 'Reason for requesting resubmission...'
+              }
               value={resubmitRemarks}
               onChange={(e) => setResubmitRemarks(e.target.value)}
               required
@@ -870,8 +912,12 @@ export function FacultyCertificatesPage() {
               <Button type="button" variant="outline" size="sm" onClick={() => setResubmitTarget(null)}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm">
-                Send Request
+              <Button
+                type="submit"
+                size="sm"
+                variant={decisionMode === 'reject' ? 'destructive' : 'default'}
+              >
+                {decisionMode === 'reject' ? 'Confirm Reject (7-Day Penalty)' : 'Send Request'}
               </Button>
             </div>
           </form>

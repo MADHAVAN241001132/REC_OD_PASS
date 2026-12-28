@@ -67,7 +67,15 @@ interface CertSubmissionRow {
   event_category: string | null;
   event_date: string;
   responsible_user_id: string | null;
-  status: 'pending_upload' | 'submitted' | 'verified' | 'resubmission_required';
+  status:
+    | 'awaiting_upload'
+    | 'pending_upload'
+    | 'pending_verification'
+    | 'submitted'
+    | 'verified'
+    | 'rejected'
+    | 'resubmission_required'
+    | 'exempted_by_admin';
   remarks: string | null;
   submitted_at: string | null;
   reviewed_at: string | null;
@@ -308,7 +316,7 @@ export function StudentCertificatesPage() {
       const { error } = await supabase
         .from('event_certificate_submissions')
         .update({
-          status: 'submitted',
+          status: 'pending_verification',
           submitted_at: new Date().toISOString(),
           drive_sync_status: 'pending',
         })
@@ -323,6 +331,8 @@ export function StudentCertificatesPage() {
         remarks: `${sub.event_certificate_files.length} file(s) submitted`,
       });
 
+      await supabase.rpc('notify_certificate_submitted', { p_submission_id: sub.id });
+
       // Attempt automatic Google Drive sync if configured by organizer
       const { data: syncRes } = await supabase.functions.invoke('google-drive-sync', {
         body: { action: 'sync_submission', submission_id: sub.id },
@@ -331,9 +341,10 @@ export function StudentCertificatesPage() {
       if (syncRes?.ok) {
         toast.success('Certificates submitted & synced to Google Drive.');
       } else {
-        toast.success('Certificates submitted for verification.');
+        toast.success('Certificates submitted for Event Head verification.');
       }
       await queryClient.invalidateQueries({ queryKey: ['student-cert-submissions'] });
+      await queryClient.invalidateQueries({ queryKey: ['student-od-eligibility'] });
     } catch (err) {
       toast.error(extractErrorMessage(err));
     } finally {
@@ -380,8 +391,8 @@ export function StudentCertificatesPage() {
               eventHeadQuery.data?.profiles?.full_name ||
               'Event Head';
             const files = [...(sub?.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
-            const status = sub?.status ?? 'pending_upload';
-            const isLocked = status === 'verified';
+            const status = sub?.status ?? 'awaiting_upload';
+            const isLocked = status === 'verified' || status === 'exempted_by_admin';
 
             return (
               <div

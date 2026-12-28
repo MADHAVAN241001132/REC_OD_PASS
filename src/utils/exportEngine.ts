@@ -47,6 +47,12 @@ export interface UnifiedExportOptions {
   orientation?: 'portrait' | 'landscape';
   paperSize?: 'a4' | 'a3';
   skipStudio?: boolean;
+  /** Optional map of rowIndex -> columnKey -> external URL for clickable PDF cells */
+  cellLinks?: Record<number, Record<string, string>>;
+  /** Optional custom PDF builder (used for combined offline certificate PDFs) */
+  customPdfBuilder?: (
+    opts: UnifiedExportOptions,
+  ) => Promise<{ blob: Blob; bytes: Uint8Array; filename: string }>;
 }
 
 type PdfStudioListener = (opts: UnifiedExportOptions) => void;
@@ -188,6 +194,9 @@ function estimateColumnWidthMm(
 export async function buildUnifiedReportPdfBlob(
   opts: UnifiedExportOptions,
 ): Promise<{ blob: Blob; bytes: Uint8Array; filename: string }> {
+  if (opts.customPdfBuilder) {
+    return opts.customPdfBuilder(opts);
+  }
   const orientation = opts.orientation ?? 'portrait';
   const paperSize = opts.paperSize ?? 'a4';
   const doc = new jsPDF({ orientation, unit: 'mm', format: paperSize });
@@ -338,6 +347,25 @@ export async function buildUnifiedReportPdfBlob(
       fontSize: headFontSize,
     },
     alternateRowStyles: { fillColor: [248, 246, 250] },
+    didParseCell: (data) => {
+      if (data.section !== 'body' || !opts.cellLinks) return;
+      const col = opts.columns[data.column.index];
+      const url = col ? opts.cellLinks[data.row.index]?.[col.key] : undefined;
+      if (url) {
+        data.cell.styles.textColor = [5, 99, 193];
+        data.cell.styles.fontStyle = 'bold';
+      }
+    },
+    didDrawCell: (data) => {
+      if (data.section !== 'body' || !opts.cellLinks) return;
+      const col = opts.columns[data.column.index];
+      const url = col ? opts.cellLinks[data.row.index]?.[col.key] : undefined;
+      if (url) {
+        doc.link(data.cell.x + 0.5, data.cell.y + 0.5, Math.max(4, data.cell.width - 1), Math.max(3, data.cell.height - 1), {
+          url,
+        });
+      }
+    },
     didDrawPage: drawPageFooter,
   });
 

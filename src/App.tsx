@@ -109,6 +109,7 @@ import { NotificationsPage } from '@/features/notifications/NotificationsPage';
 import { HelpSupportPage } from '@/features/support/HelpSupportPage';
 import { AdminSupportPage } from '@/features/admin/AdminSupportPage';
 import { MaintenanceScreen } from '@/features/admin/MaintenanceControlCentre';
+import { AdminCertificateControlCentre } from '@/features/admin/AdminCertificateControlCentre';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { useEffect, useState, useCallback } from 'react';
@@ -220,6 +221,7 @@ export function App() {
               <Route path="/admin/academic/timetable" element={<TimetableManagementPage />} />
               <Route path="/admin/academic/import" element={<BulkImportPage />} />
               <Route path="/admin/od-records" element={<AdminOdRecordsPage />} />
+          <Route path="/admin/certificate-restrictions" element={<AdminCertificateControlCentre />} />
               <Route path="/admin/events" element={<AdminEventsPage />} />
               <Route path="/admin/notification-logs" element={<NotificationLogsPage />} />
               <Route path="/admin/audit-logs" element={<AuditLogsPage basePath="/admin" />} />

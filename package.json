@@ -40,6 +40,7 @@
     "jspdf-autotable": "^3.8.4",
     "jszip": "^3.10.2",
     "lucide-react": "^0.475.0",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "qrcode": "^1.5.4",
     "qrcode.react": "^4.2.0",

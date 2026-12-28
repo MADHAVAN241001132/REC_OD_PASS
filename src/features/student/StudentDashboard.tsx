@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Bell,
@@ -8,10 +9,11 @@ import {
   FilePlus2,
   QrCode,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   User,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AppShell } from '@/layouts/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -28,6 +30,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { fetchOdApplications } from '@/services/passproofService';
 import { PageHeaderBanner } from '@/components/shared/PageHeaderBanner';
+import { useStudentOdEligibility } from '@/hooks/useStudentOdEligibility';
+import { OdEligibilityRestrictionModal } from '@/components/shared/OdEligibilityRestrictionModal';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { computePassValidity } from '@/utils/passValidity';
 import { generateDigitalPassPdf } from '@/utils/pdfPass';
@@ -35,6 +39,7 @@ import { extractErrorMessage } from '@/lib/utils';
 
 export function StudentDashboard() {
   const { user } = useAuth();
+  const navigate = useNavigate();
 
   const studentQuery = useQuery({
     queryKey: ['student-me', user?.id],
@@ -55,6 +60,8 @@ export function StudentDashboard() {
     enabled: Boolean(studentQuery.data?.id && isSupabaseConfigured),
     queryFn: () => fetchOdApplications({ studentId: studentQuery.data!.id }),
   });
+  const eligibilityQuery = useStudentOdEligibility(studentQuery.data?.id);
+  const [eligModalOpen, setEligModalOpen] = useState(false);
 
   const advisorQuery = useQuery({
     queryKey: ['student-advisors', studentQuery.data?.id, studentQuery.data?.class_id],
@@ -184,6 +191,65 @@ export function StudentDashboard() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* OD Eligibility Status Card */}
+        {eligibilityQuery.data && (
+          <div
+            className={`rounded-2xl border p-4 shadow-rec-card flex flex-wrap items-center justify-between gap-3 ${
+              eligibilityQuery.data.eligible
+                ? 'border-emerald-200 bg-emerald-50/70'
+                : 'border-red-300 bg-red-50/80'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  eligibilityQuery.data.eligible
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-red-600 text-white'
+                }`}
+              >
+                {eligibilityQuery.data.eligible ? (
+                  <ShieldCheck className="h-5 w-5" />
+                ) : (
+                  <ShieldAlert className="h-5 w-5" />
+                )}
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-extrabold text-text-primary">
+                    OD Eligibility:{' '}
+                    {eligibilityQuery.data.eligible ? 'Eligible' : 'Restricted'}
+                  </h3>
+                  <Badge variant={eligibilityQuery.data.eligible ? 'approved' : 'rejected'}>
+                    {eligibilityQuery.data.reason_code.replace(/_/g, ' ')}
+                  </Badge>
+                </div>
+                <p className="text-xs text-text-secondary mt-0.5">
+                  {eligibilityQuery.data.message}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!eligibilityQuery.data.eligible && (
+                <Button size="sm" variant="outline" onClick={() => setEligModalOpen(true)}>
+                  View Restriction Details
+                </Button>
+              )}
+              <Button size="sm" onClick={() => navigate('/student/certificates')}>
+                My Certificates
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {eligibilityQuery.data && (
+          <OdEligibilityRestrictionModal
+            open={eligModalOpen}
+            onOpenChange={setEligModalOpen}
+            eligibility={eligibilityQuery.data}
+          />
         )}
 
         {/* Metrics */}
