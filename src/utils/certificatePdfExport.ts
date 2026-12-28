@@ -86,7 +86,7 @@ export async function buildOfflineEmbeddedCertificatesPdf(
   const pairs = buildRoleMetaPairs(opts.context);
   pairs.push([
     'Offline Viewer',
-    'Open in Adobe Acrobat Reader or a desktop PDF reader (Attachments panel) to open embedded files offline.',
+    'Desktop PDF readers (Adobe Acrobat Reader / Foxit): open the Attachments panel or double-click View Certificate offline. Browser PDF viewers do not open embedded files directly.',
   ]);
   const metaRows: string[][] = [];
   for (let i = 0; i < pairs.length; i += 2) {
@@ -271,6 +271,11 @@ export async function buildOfflineEmbeddedCertificatesPdf(
     pdfDoc.catalog.set(PDFName.of('Names'), namesDict);
   }
 
+  // Empty normal appearance stream so FileAttachment never renders an icon or yellow popup overlay
+  const emptyApRef = pdfDoc.context.register(
+    pdfDoc.context.formXObject([], { BBox: [0, 0, 1, 1] }),
+  );
+
   // Attach FileAttachment annotations directly onto each "View Certificate" table cell
   const pages = pdfDoc.getPages();
   for (const rect of cellRects) {
@@ -288,10 +293,8 @@ export async function buildOfflineEmbeddedCertificatesPdf(
       Subtype: 'FileAttachment',
       Rect: [x1, y1, x2, y2],
       FS: entry.fileSpecRef,
-      Name: 'Paperclip',
-      T: PDFString.of(entry.fileName),
-      Contents: PDFString.of(`Click to open embedded certificate: ${entry.fileName}`),
-      C: [0.02, 0.39, 0.76],
+      AP: { N: emptyApRef },
+      BS: { W: 0 },
       F: 4,
     });
     const annotRef = pdfDoc.context.register(fileAnnot);

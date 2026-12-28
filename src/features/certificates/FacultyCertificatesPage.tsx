@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
@@ -165,6 +166,23 @@ export function FacultyCertificatesPage() {
   const [resubmitRemarks, setResubmitRemarks] = useState('');
   const [historySubId, setHistorySubId] = useState<string | null>(null);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [driveFolders, setDriveFolders] = useState<Array<{ id: string; name: string; webViewLink?: string }>>([]);
+  const [driveBusy, setDriveBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    const oauthState = searchParams.get('drive_oauth');
+    if (!oauthState) return;
+    if (oauthState === 'connected') {
+      toast.success('Google Drive account connected via OAuth 2.0.');
+      void queryClient.invalidateQueries({ queryKey: ['google-drive-config'] });
+    } else if (oauthState === 'error') {
+      toast.error(searchParams.get('msg') || 'Google Drive OAuth authorization failed.');
+    }
+    searchParams.delete('drive_oauth');
+    searchParams.delete('msg');
+    setSearchParams(searchParams, { replace: true });
+  }, [searchParams, setSearchParams, queryClient]);
 
   const driveConfigQuery = useQuery({
     queryKey: ['google-drive-config', user?.id],
@@ -364,6 +382,111 @@ export function FacultyCertificatesPage() {
     setPage(1);
   }
 
+  async function handleConnectGoogleDrive() {
+    setDriveBusy('connect');
+    try {
+      const returnTo = `${window.location.origin}${window.location.pathname}`;
+      const { data, error } = await supabase.functions.invoke('google-drive-sync', {
+        body: { action: 'get_oauth_url', return_to: returnTo },
+      });
+      if (error) throw error;
+      if (!data?.ok || !data?.auth_url) {
+        toast.error(data?.error || 'Unable to start Google OAuth authorization.');
+        return;
+      }
+      window.location.href = data.auth_url;
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+      setDriveBusy(null);
+    }
+  }
+
+  async function handleDisconnectDrive() {
+    setDriveBusy('disconnect');
+    try {
+      const { data, error } = await supabase.functions.invoke('google-drive-sync', {
+        body: { action: 'disconnect_oauth' },
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'Failed to disconnect Google Drive.');
+      setDriveFolderUrl('');
+      setDriveFolders([]);
+      toast.success('Disconnected Google Drive account.');
+      await queryClient.invalidateQueries({ queryKey: ['google-drive-config'] });
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDriveBusy(null);
+    }
+  }
+
+  async function handleLoadDriveFolders() {
+    setDriveBusy('folders');
+    try {
+      const { data, error } = await supabase.functions.invoke('google-drive-sync', {
+        body: { action: 'list_folders' },
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'Unable to load Drive folders.');
+      setDriveFolders(data.folders ?? []);
+      toast.success(`Loaded ${(data.folders ?? []).length} Drive folder(s).`);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDriveBusy(null);
+    }
+  }
+
+  async function handleToggleAutoSync(enabled: boolean) {
+    setDriveBusy('autosync');
+    try {
+      const { data, error } = await supabase.functions.invoke('google-drive-sync', {
+        body: { action: 'toggle_auto_sync', enabled },
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'Unable to update auto-sync setting.');
+      toast.success(`Automatic Google Drive sync ${enabled ? 'enabled' : 'disabled'}.`);
+      await queryClient.invalidateQueries({ queryKey: ['google-drive-config'] });
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDriveBusy(null);
+    }
+  }
+
+  async function handleTestDummyUpload() {
+    setDriveBusy('dummy');
+    try {
+      const { data, error } = await supabase.functions.invoke('google-drive-sync', {
+        body: { action: 'test_dummy_upload' },
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'Dummy upload test failed.');
+      toast.success('Dummy test file uploaded and verified in your connected Google Drive folder.');
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDriveBusy(null);
+    }
+  }
+
+  async function handleBulkDriveSync(mode: 'sync_all_pending' | 'retry_failed') {
+    setDriveBusy(mode);
+    try {
+      const { data, error } = await supabase.functions.invoke('google-drive-sync', {
+        body: { action: mode },
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'Google Drive sync failed.');
+      toast.success(`Drive sync complete: ${data.synced ?? 0} synced, ${data.failed ?? 0} failed.`);
+      await queryClient.invalidateQueries({ queryKey: ['faculty-cert-submissions'] });
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDriveBusy(null);
+    }
+  }
+
   async function handleVerifyDriveFolder(e: React.FormEvent) {
     e.preventDefault();
     if (!driveFolderUrl.trim()) return;
@@ -390,7 +513,7 @@ export function FacultyCertificatesPage() {
     setSyncingId(subId);
     try {
       const { data, error } = await supabase.functions.invoke('google-drive-sync', {
-        body: { action: 'sync_submission', submission_id: subId },
+        body: { action: 'sync_submission', submission_id: subId, force_manual: true },
       });
       if (error) throw error;
       if (data?.ok) {
@@ -806,47 +929,116 @@ export function FacultyCertificatesPage() {
         ))}
       </div>
 
-      {/* Google Drive Destination Configuration */}
-      <form
-        onSubmit={handleVerifyDriveFolder}
-        className="rounded-2xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3"
-      >
+      {/* Google Drive OAuth 2.0 Connection Interface */}
+      <div className="rounded-2xl border border-border-subtle bg-surface-white p-4 shadow-rec-card space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cloud className="h-5 w-5 text-primary-container" />
             <div>
-              <h3 className="text-sm font-extrabold text-text-primary">Google Drive Certificate Destination</h3>
+              <h3 className="text-sm font-extrabold text-text-primary">Google Drive OAuth 2.0 Connection</h3>
               <p className="text-xs text-text-muted">
-                Configure a shared Google Drive folder URL. Backend verifies folder access before enabling auto-sync.
+                {driveConfigQuery.data?.oauth_connected
+                  ? `Connected as ${driveConfigQuery.data.google_name || ''} (${driveConfigQuery.data.google_email || 'Google Account'})`
+                  : 'Connect your Google Drive account to verify a destination folder and synchronize certificates.'}
               </p>
             </div>
           </div>
-          {driveConfigQuery.data?.is_verified ? (
-            <Badge variant="approved">
-              <FolderCheck className="h-3.5 w-3.5 mr-1" />
-              Verified: {driveConfigQuery.data.folder_name || 'Drive Folder'}
-            </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            {driveConfigQuery.data?.oauth_connected ? (
+              <Badge variant="approved">Connected: {driveConfigQuery.data.google_email || 'OAuth Active'}</Badge>
+            ) : (
+              <Badge variant="muted">Not Connected</Badge>
+            )}
+            {driveConfigQuery.data?.is_verified ? (
+              <Badge variant="lavender">
+                <FolderCheck className="h-3.5 w-3.5 mr-1" />
+                Folder: {driveConfigQuery.data.folder_name || 'Verified'}
+              </Badge>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!driveConfigQuery.data?.oauth_connected ? (
+            <Button type="button" size="sm" disabled={driveBusy === 'connect'} onClick={() => void handleConnectGoogleDrive()}>
+              <Cloud className="h-4 w-4" />
+              {driveBusy === 'connect' ? 'Redirecting...' : 'Connect Google Drive'}
+            </Button>
           ) : (
-            <Badge variant="muted">Not Configured / Unverified</Badge>
+            <>
+              <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleConnectGoogleDrive()}>
+                Reconnect / Switch Account
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleDisconnectDrive()}>
+                Disconnect
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleLoadDriveFolders()}>
+                Select Drive Folder
+              </Button>
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-border-subtle cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(driveConfigQuery.data?.auto_sync_enabled)}
+                  disabled={Boolean(driveBusy)}
+                  onChange={(e) => void handleToggleAutoSync(e.target.checked)}
+                  className="h-4 w-4 accent-primary"
+                />
+                Automatic Sync
+              </label>
+              {driveConfigQuery.data?.is_verified && (
+                <>
+                  <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleTestDummyUpload()}>
+                    {driveBusy === 'dummy' ? 'Testing...' : 'Test Dummy Upload'}
+                  </Button>
+                  <Button type="button" size="sm" disabled={Boolean(driveBusy)} onClick={() => void handleBulkDriveSync('sync_all_pending')}>
+                    {driveBusy === 'sync_all_pending' ? 'Syncing...' : 'Sync Now'}
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleBulkDriveSync('retry_failed')}>
+                    Retry Failed Uploads
+                  </Button>
+                </>
+              )}
+            </>
           )}
         </div>
 
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="flex-1 min-w-[240px]">
-            <Label htmlFor="drive-folder-url" className="text-xs">Google Drive Folder Link</Label>
-            <Input
-              id="drive-folder-url"
-              placeholder="https://drive.google.com/drive/folders/..."
-              value={driveFolderUrl}
-              onChange={(e) => setDriveFolderUrl(e.target.value)}
-            />
+        {driveFolders.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Select Google Drive Folder"
+              value=""
+              onChange={(e) => {
+                const f = driveFolders.find((x) => x.id === e.target.value);
+                if (f) setDriveFolderUrl(f.webViewLink || `https://drive.google.com/drive/folders/${f.id}`);
+              }}
+              className="h-9 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold min-w-[240px]"
+            >
+              <option value="">-- Choose from your Google Drive folders --</option>
+              {driveFolders.map((f) => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+            </select>
           </div>
-          <Button type="submit" size="sm" disabled={verifyingDrive}>
-            {verifyingDrive ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FolderCheck className="h-4 w-4" />}
-            {verifyingDrive ? 'Verifying...' : 'Verify & Save Folder'}
-          </Button>
-        </div>
-      </form>
+        )}
+
+        {driveConfigQuery.data?.oauth_connected && (
+          <form onSubmit={handleVerifyDriveFolder} className="flex flex-wrap items-end gap-2 pt-1">
+            <div className="flex-1 min-w-[240px]">
+              <Label htmlFor="drive-folder-url" className="text-xs">Destination Google Drive Folder URL or ID</Label>
+              <Input
+                id="drive-folder-url"
+                placeholder="https://drive.google.com/drive/folders/..."
+                value={driveFolderUrl}
+                onChange={(e) => setDriveFolderUrl(e.target.value)}
+              />
+            </div>
+            <Button type="submit" size="sm" disabled={verifyingDrive}>
+              {verifyingDrive ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FolderCheck className="h-4 w-4" />}
+              {verifyingDrive ? 'Verifying...' : driveConfigQuery.data?.is_verified ? 'Change / Verify Folder' : 'Verify Folder Access'}
+            </Button>
+          </form>
+        )}
+      </div>
 
       {/* Certificate Status Tabs */}
       <div className="flex flex-wrap items-center gap-1.5">
