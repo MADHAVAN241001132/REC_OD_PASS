@@ -472,6 +472,8 @@ export interface FacultyEnrolledStudentRow {
   department_name: string;
   section: string;
   class_name: string;
+  year_of_study?: number;
+  semester_label?: string;
 }
 
 export async function fetchFacultyEnrolledSubjectsAndStudents(): Promise<

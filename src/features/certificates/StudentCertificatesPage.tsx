@@ -70,6 +70,7 @@ interface CertSubmissionRow {
   status:
     | 'awaiting_upload'
     | 'pending_upload'
+    | 'pending_submission'
     | 'pending_verification'
     | 'submitted'
     | 'verified'
@@ -261,6 +262,7 @@ export function StudentCertificatesPage() {
           mime_type: file.type,
           file_size: file.size,
           storage_path: storagePath,
+          is_draft: true,
           drive_sync_status: 'pending',
           uploaded_by: user!.id,
         },
@@ -268,16 +270,23 @@ export function StudentCertificatesPage() {
       );
       if (dbErr) throw dbErr;
 
+      if (['awaiting_upload', 'pending_upload'].includes(sub.status)) {
+        await supabase
+          .from('event_certificate_submissions')
+          .update({ status: 'pending_submission', updated_at: new Date().toISOString() })
+          .eq('id', sub.id);
+      }
+
       await supabase.from('event_certificate_history').insert({
         submission_id: sub.id,
-        action: existingSlot ? `Replaced Certificate Slot ${slot}` : `Uploaded Certificate Slot ${slot}`,
+        action: existingSlot ? `Replaced Draft Certificate Slot ${slot}` : `Uploaded Draft Certificate Slot ${slot}`,
         actor_user_id: user!.id,
         actor_name: user!.full_name,
-        remarks: file.name,
+        remarks: `${file.name} (private draft)`,
       });
 
       setUploadProgress(100);
-      toast.success(`Certificate ${slot} uploaded.`);
+      toast.success(`Certificate ${slot} saved as private draft. Click "Submit Certificates" when ready.`);
       await queryClient.invalidateQueries({ queryKey: ['student-cert-submissions'] });
     } catch (err) {
       toast.error(extractErrorMessage(err));
@@ -311,34 +320,20 @@ export function StudentCertificatesPage() {
       toast.error('Upload at least one certificate file before submitting.');
       return;
     }
+    if (submittingId === sub.id) return;
     setSubmittingId(sub.id);
     try {
-      const { error } = await supabase
-        .from('event_certificate_submissions')
-        .update({
-          status: 'pending_verification',
-          submitted_at: new Date().toISOString(),
-          drive_sync_status: 'pending',
-        })
-        .eq('id', sub.id);
-      if (error) throw error;
-
-      await supabase.from('event_certificate_history').insert({
-        submission_id: sub.id,
-        action: 'Submitted Certificates for Verification',
-        actor_user_id: user!.id,
-        actor_name: user!.full_name,
-        remarks: `${sub.event_certificate_files.length} file(s) submitted`,
+      const { error } = await supabase.rpc('submit_event_certificates', {
+        p_submission_id: sub.id,
       });
-
-      await supabase.rpc('notify_certificate_submitted', { p_submission_id: sub.id });
+      if (error) throw error;
 
       // Attempt automatic Google Drive sync if configured by organizer
       const { data: syncRes } = await supabase.functions.invoke('google-drive-sync', {
         body: { action: 'sync_submission', submission_id: sub.id },
       });
 
-      if (syncRes?.ok) {
+      if (syncRes?.ok && !syncRes?.skipped_auto) {
         toast.success('Certificates submitted & synced to Google Drive.');
       } else {
         toast.success('Certificates submitted for Event Head verification.');

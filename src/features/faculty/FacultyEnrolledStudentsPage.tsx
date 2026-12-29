@@ -101,12 +101,14 @@ export function FacultyEnrolledStudentsPage() {
   }, [rawRows]);
 
   const subjectsTree = useMemo(() => {
+    const natCmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
     const bySubject = new Map<
       string,
       {
         subjectCode: string;
         subjectName: string;
         uniqueStudents: Set<string>;
+        groupBuckets: Map<string, GroupBucket>;
         theoryBuckets: Map<string, GroupBucket>;
         labBuckets: Map<string, GroupBucket>;
       }
@@ -119,6 +121,7 @@ export function FacultyEnrolledStudentsPage() {
           subjectCode: r.subject_code,
           subjectName: r.subject_name,
           uniqueStudents: new Set(),
+          groupBuckets: new Map(),
           theoryBuckets: new Map(),
           labBuckets: new Map(),
         };
@@ -126,15 +129,37 @@ export function FacultyEnrolledStudentsPage() {
       }
       subj.uniqueStudents.add(r.student_id);
 
+      // 1. Group-wise aggregated bucket (all unique students in teaching_group, including its lab batches)
+      const gKey = r.teaching_group || 'Group 1';
+      let gBucket = subj.groupBuckets.get(gKey);
+      if (!gBucket) {
+        gBucket = {
+          key: `grp::${gKey}`,
+          subjectCode: r.subject_code,
+          subjectName: r.subject_name,
+          sessionType: 'theory',
+          teachingGroup: gKey,
+          studentGroup: 'ALL',
+          scheduleKey: r.schedule_key,
+          label: gKey,
+          students: [],
+        };
+        subj.groupBuckets.set(gKey, gBucket);
+      }
+      if (!gBucket.students.some((s) => s.student_id === r.student_id)) {
+        gBucket.students.push(r);
+      }
+
+      // 2. Theory-only vs Lab-batch buckets
       const isLab = r.session_type.toLowerCase() === 'lab' || r.student_group !== 'ALL';
       const bucketMap = isLab ? subj.labBuckets : subj.theoryBuckets;
       const bKey = isLab
-        ? `${r.teaching_group}::${r.student_group}::${r.schedule_key}`
+        ? `${r.teaching_group}::${r.student_group}`
         : `${r.teaching_group}::${r.schedule_key}`;
       let bucket = bucketMap.get(bKey);
       if (!bucket) {
         const label = isLab
-          ? `${r.teaching_group}${r.student_group && r.student_group !== 'ALL' ? ` • ${r.student_group}` : ''}`
+          ? `${r.teaching_group}${r.student_group && r.student_group !== 'ALL' ? ` - ${r.student_group}` : ''}`
           : r.teaching_group;
         bucket = {
           key: bKey,
@@ -155,13 +180,15 @@ export function FacultyEnrolledStudentsPage() {
     }
 
     for (const subj of bySubject.values()) {
-      for (const b of [...subj.theoryBuckets.values(), ...subj.labBuckets.values()]) {
-        b.students.sort((a, bRow) =>
-          a.roll_no.localeCompare(bRow.roll_no, undefined, { numeric: true }),
-        );
+      for (const b of [
+        ...subj.groupBuckets.values(),
+        ...subj.theoryBuckets.values(),
+        ...subj.labBuckets.values(),
+      ]) {
+        b.students.sort((a, bRow) => natCmp(a.roll_no, bRow.roll_no));
       }
     }
-    return Array.from(bySubject.values()).sort((a, b) => a.subjectCode.localeCompare(b.subjectCode));
+    return Array.from(bySubject.values()).sort((a, b) => natCmp(a.subjectCode, b.subjectCode));
   }, [filteredRows]);
 
   async function runExport(
@@ -172,32 +199,41 @@ export function FacultyEnrolledStudentsPage() {
     subjectCode?: string,
     subjectName?: string,
     groupLabel?: string,
+    dedupeByStudent = false,
   ) {
-    const sorted = [...rowsToExport].sort((a, b) =>
+    const sourceRows = dedupeByStudent
+      ? Array.from(
+          new Map(rowsToExport.map((r) => [`${r.subject_code}::${r.student_id}`, r])).values(),
+        )
+      : rowsToExport;
+    const sorted = [...sourceRows].sort((a, b) =>
       a.roll_no.localeCompare(b.roll_no, undefined, { numeric: true }),
     );
     const columns = [
       { key: 'sno', header: 'S.No.' },
-      { key: 'roll', header: 'Roll Number', isTextId: true },
-      { key: 'reg', header: 'Register Number', isTextId: true },
+      { key: 'roll', header: 'Roll No', isTextId: true },
+      { key: 'reg', header: 'Register No', isTextId: true },
       { key: 'name', header: 'Student Name' },
+      { key: 'dept', header: 'Department' },
+      { key: 'yr', header: 'Year' },
+      { key: 'sem', header: 'Semester' },
       { key: 'sec', header: 'Section' },
-      { key: 'email', header: 'Institutional Email' },
       { key: 'sub', header: 'Subject' },
-      { key: 'grp', header: 'Group / Batch' },
+      { key: 'grp', header: 'Group' },
+      { key: 'batch', header: 'Batch' },
     ];
     const rows = sorted.map((s, idx) => ({
       sno: idx + 1,
       roll: s.roll_no,
       reg: s.register_number,
       name: s.full_name,
+      dept: s.department_name || 'Information Technology',
+      yr: s.year_of_study ? `Year ${s.year_of_study}` : 'Year 3',
+      sem: s.semester_label || 'Semester 6',
       sec: s.section || '-',
-      email: s.email || '-',
       sub: `${s.subject_code} – ${s.subject_name}`,
-      grp:
-        s.student_group && s.student_group !== 'ALL'
-          ? `${s.teaching_group} (${s.student_group})`
-          : s.teaching_group,
+      grp: s.teaching_group,
+      batch: s.student_group && s.student_group !== 'ALL' ? s.student_group : '-',
     }));
 
     const opts = {
@@ -354,14 +390,20 @@ export function FacultyEnrolledStudentsPage() {
         ) : (
           <div className="space-y-5">
             {subjectsTree.map((subj) => {
+              const natCmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+              const groupList = Array.from(subj.groupBuckets.values()).sort((a, b) =>
+                natCmp(a.teachingGroup, b.teachingGroup),
+              );
               const theoryList = Array.from(subj.theoryBuckets.values());
-              const labList = Array.from(subj.labBuckets.values());
+              const labList = Array.from(subj.labBuckets.values()).sort((a, b) =>
+                natCmp(a.label, b.label),
+              );
               const subjRows = filteredRows.filter((r) => r.subject_code === subj.subjectCode);
 
               return (
                 <div
                   key={subj.subjectCode}
-                  className="rounded-2xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-4"
+                  className="rounded-2xl border border-border-subtle bg-surface-white p-5 shadow-rec-card space-y-5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -371,8 +413,11 @@ export function FacultyEnrolledStudentsPage() {
                           <Users className="h-3 w-3 mr-1" />
                           {subj.uniqueStudents.size} Unique Students
                         </Badge>
-                        <Badge variant="muted">{theoryList.length} Theory Group(s)</Badge>
-                        <Badge variant="muted">{labList.length} Lab Batch(es)</Badge>
+                        <Badge variant="muted">{groupList.length} Teaching Group(s)</Badge>
+                        {theoryList.length > 0 && (
+                          <Badge variant="muted">{theoryList.length} Theory Assignment(s)</Badge>
+                        )}
+                        <Badge variant="muted">{labList.length} Laboratory Batch(es)</Badge>
                       </div>
                       <h3 className="text-lg font-extrabold text-text-primary mt-1.5">
                         {subj.subjectName}
@@ -392,6 +437,8 @@ export function FacultyEnrolledStudentsPage() {
                             `enrolled_${subj.subjectCode}`,
                             subj.subjectCode,
                             subj.subjectName,
+                            undefined,
+                            true,
                           )
                         }
                       >
@@ -409,6 +456,8 @@ export function FacultyEnrolledStudentsPage() {
                             `enrolled_${subj.subjectCode}`,
                             subj.subjectCode,
                             subj.subjectName,
+                            undefined,
+                            true,
                           )
                         }
                       >
@@ -418,66 +467,151 @@ export function FacultyEnrolledStudentsPage() {
                     </div>
                   </div>
 
-                  {theoryList.length > 0 && (
-                    <div className="space-y-2">
+                  {/* 1. Group-Wise Enrolled Students */}
+                  {groupList.length > 0 && (
+                    <div className="space-y-2.5">
                       <p className="text-[11px] font-extrabold uppercase tracking-wider text-primary-container flex items-center gap-1.5">
                         <BookOpen className="h-3.5 w-3.5" />
-                        Theory Groups ({theoryList.length})
+                        Group-Wise Enrolled Students ({groupList.length})
                       </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        {theoryList.map((b) => (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {groupList.map((g) => (
                           <div
-                            key={b.key}
-                            className="rounded-xl border border-border-subtle bg-surface-container-low p-3 flex items-center justify-between gap-2"
+                            key={g.key}
+                            className="rounded-xl border border-primary/20 bg-primary/[0.03] p-3.5 flex flex-wrap items-center justify-between gap-2"
                           >
                             <div>
-                              <div className="font-bold text-text-primary text-sm">{b.label}</div>
+                              <div className="font-extrabold text-text-primary text-sm">{g.label}</div>
                               <div className="text-xs text-text-muted">
-                                {b.students.length} enrolled student(s)
+                                {g.students.length} Unique Student(s)
                               </div>
                             </div>
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => setActiveBucket(b)}
-                            >
-                              <GraduationCap className="h-3.5 w-3.5" />
-                              View Students
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button type="button" size="sm" onClick={() => setActiveBucket(g)}>
+                                <GraduationCap className="h-3.5 w-3.5" />
+                                View Students
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  runExport(
+                                    'excel',
+                                    g.students,
+                                    `${subj.subjectCode} — ${g.label}`,
+                                    `enrolled_${subj.subjectCode}_${g.label.replace(/\W+/g, '_')}`,
+                                    subj.subjectCode,
+                                    subj.subjectName,
+                                    g.label,
+                                  )
+                                }
+                              >
+                                <FileSpreadsheet className="h-3.5 w-3.5" />
+                                Excel
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  runExport(
+                                    'pdf',
+                                    g.students,
+                                    `${subj.subjectCode} — ${g.label}`,
+                                    `enrolled_${subj.subjectCode}_${g.label.replace(/\W+/g, '_')}`,
+                                    subj.subjectCode,
+                                    subj.subjectName,
+                                    g.label,
+                                  )
+                                }
+                              >
+                                <FileText className="h-3.5 w-3.5" />
+                                PDF
+                              </Button>
+                            </div>
                           </div>
                         ))}
                       </div>
                     </div>
                   )}
 
+                  {/* 2. Batch-Wise Enrolled Students (Grouped under parent Teaching Group in natural ascending order) */}
                   {labList.length > 0 && (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <p className="text-[11px] font-extrabold uppercase tracking-wider text-primary-container flex items-center gap-1.5">
                         <FlaskConical className="h-3.5 w-3.5" />
-                        Laboratory Batches ({labList.length})
+                        Batch-Wise Enrolled Students ({labList.length})
                       </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        {labList.map((b) => (
-                          <div
-                            key={b.key}
-                            className="rounded-xl border border-border-subtle bg-surface-container-low p-3 flex items-center justify-between gap-2"
-                          >
-                            <div>
-                              <div className="font-bold text-text-primary text-sm">{b.label}</div>
-                              <div className="text-xs text-text-muted">
-                                {b.students.length} enrolled student(s)
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {groupList.map((g) => {
+                          const childBatches = labList.filter((b) => b.teachingGroup === g.teachingGroup);
+                          if (childBatches.length === 0) return null;
+                          return (
+                            <div
+                              key={`lab-grp-${g.teachingGroup}`}
+                              className="rounded-xl border border-border-subtle bg-surface-container-low p-3.5 space-y-2"
+                            >
+                              <div className="text-xs font-extrabold text-primary">{g.teachingGroup} Batches</div>
+                              <div className="space-y-2">
+                                {childBatches.map((b) => (
+                                  <div
+                                    key={b.key}
+                                    className="rounded-lg border border-border-subtle bg-white p-2.5 flex flex-wrap items-center justify-between gap-2"
+                                  >
+                                    <div>
+                                      <div className="font-bold text-text-primary text-xs">{b.label}</div>
+                                      <div className="text-[11px] text-text-muted">{b.students.length} Student(s)</div>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <Button type="button" size="sm" className="h-7 text-[11px]" onClick={() => setActiveBucket(b)}>
+                                        View
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 px-2 text-[11px]"
+                                        onClick={() =>
+                                          runExport(
+                                            'excel',
+                                            b.students,
+                                            `${subj.subjectCode} — ${b.label}`,
+                                            `enrolled_${subj.subjectCode}_${b.label.replace(/\W+/g, '_')}`,
+                                            subj.subjectCode,
+                                            subj.subjectName,
+                                            b.label,
+                                          )
+                                        }
+                                      >
+                                        Excel
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 px-2 text-[11px]"
+                                        onClick={() =>
+                                          runExport(
+                                            'pdf',
+                                            b.students,
+                                            `${subj.subjectCode} — ${b.label}`,
+                                            `enrolled_${subj.subjectCode}_${b.label.replace(/\W+/g, '_')}`,
+                                            subj.subjectCode,
+                                            subj.subjectName,
+                                            b.label,
+                                          )
+                                        }
+                                      >
+                                        PDF
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
                             </div>
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => setActiveBucket(b)}
-                            >
-                              <GraduationCap className="h-3.5 w-3.5" />
-                              View Students
-                            </Button>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -546,21 +680,26 @@ export function FacultyEnrolledStudentsPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-surface-container-low text-[11px] uppercase text-text-muted">
                     <tr>
+                      <th className="p-2.5">S.No.</th>
                       <th className="p-2.5">Roll No</th>
-                      <th className="p-2.5">Student Name</th>
                       <th className="p-2.5">Register No</th>
+                      <th className="p-2.5">Student Name</th>
                       <th className="p-2.5">Section</th>
-                      <th className="p-2.5">Institutional Email</th>
+                      <th className="p-2.5">Group / Batch</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-subtle">
-                    {activeBucket.students.map((st) => (
+                    {activeBucket.students.map((st, idx) => (
                       <tr key={st.student_id}>
+                        <td className="p-2.5 font-semibold text-text-muted">{idx + 1}</td>
                         <td className="p-2.5 font-mono font-bold text-primary-container">{st.roll_no}</td>
-                        <td className="p-2.5 font-semibold text-text-primary">{st.full_name}</td>
                         <td className="p-2.5 font-mono">{st.register_number}</td>
+                        <td className="p-2.5 font-semibold text-text-primary">{st.full_name}</td>
                         <td className="p-2.5">{st.section ? `Sec ${st.section}` : '-'}</td>
-                        <td className="p-2.5 text-text-muted">{st.email || '-'}</td>
+                        <td className="p-2.5 text-text-muted">
+                          {st.teaching_group}
+                          {st.student_group && st.student_group !== 'ALL' ? ` • ${st.student_group}` : ''}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

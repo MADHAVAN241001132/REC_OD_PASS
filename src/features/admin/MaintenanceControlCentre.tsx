@@ -21,6 +21,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { CardSkeleton } from '@/components/shared/cards';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { ZentroBranding } from '@/components/shared/ZentroBranding';
 import { setGlobalLoader } from '@/components/shared/RecLoader';
 
 interface MaintenanceStatusPayload {
@@ -609,6 +610,10 @@ export function MaintenanceScreen({
           <RefreshCw className="h-4 w-4" />
           Check Status / Try Again
         </Button>
+
+        <div className="pt-2 border-t border-border-subtle">
+          <ZentroBranding variant="compact" />
+        </div>
       </div>
     </div>
   );

@@ -293,6 +293,65 @@ async function resolveActiveDriveConfig(
   return dept;
 }
 
+function formatDateDMY(isoDate: string): string {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  return sanitizeName(String(isoDate || 'Date'));
+}
+
+async function ensureStudentFolderForConfig(
+  admin: ReturnType<typeof getServiceClient>,
+  token: string,
+  configId: string,
+  rootFolderId: string,
+  student: { id: string; roll_no?: string | null; register_no?: string | null; full_name?: string | null },
+): Promise<{ drive_folder_id: string; drive_folder_url: string }> {
+  const { data: mapped } = await admin
+    .from('google_drive_student_folders')
+    .select('drive_folder_id, drive_folder_url')
+    .eq('config_id', configId)
+    .eq('student_id', student.id)
+    .maybeSingle();
+
+  if (mapped?.drive_folder_id) {
+    // Verify folder still exists and is not trashed
+    const checkRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${mapped.drive_folder_id}?fields=id,trashed&supportsAllDrives=true`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (checkRes.ok) {
+      const checkJson = await checkRes.json();
+      if (!checkJson.trashed) {
+        return {
+          drive_folder_id: mapped.drive_folder_id,
+          drive_folder_url: mapped.drive_folder_url || `https://drive.google.com/drive/folders/${mapped.drive_folder_id}`,
+        };
+      }
+    }
+  }
+
+  const roll = String(student.roll_no || student.register_no || 'STUDENT').trim();
+  const fullName = String(student.full_name || 'Student').trim();
+  const folderName = `${roll} - ${fullName}`;
+  const folderId = await ensureFolder(token, folderName, rootFolderId);
+  const folderUrl = `https://drive.google.com/drive/folders/${folderId}`;
+
+  await admin.from('google_drive_student_folders').upsert(
+    {
+      config_id: configId,
+      student_id: student.id,
+      roll_no: roll,
+      student_name: fullName,
+      drive_folder_id: folderId,
+      drive_folder_url: folderUrl,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'config_id,student_id' },
+  );
+
+  return { drive_folder_id: folderId, drive_folder_url: folderUrl };
+}
+
 async function syncSingleSubmission(
   admin: ReturnType<typeof getServiceClient>,
   submissionId: string,
@@ -301,10 +360,15 @@ async function syncSingleSubmission(
 ) {
   const { data: sub, error: subErr } = await admin
     .from('event_certificate_submissions')
-    .select('*, students(register_no, roll_no, full_name, academic_years(label), semesters(label))')
+    .select('*, students(id, register_no, roll_no, full_name, academic_years(label), semesters(label))')
     .eq('id', submissionId)
     .single();
   if (subErr || !sub) throw new Error('Certificate submission not found.');
+
+  // Q3: Never synchronize unsubmitted drafts
+  if (['awaiting_upload', 'pending_upload', 'pending_submission'].includes(sub.status)) {
+    return { ok: false, draft_excluded: true, error: 'Unsubmitted draft certificates cannot be synchronized.' };
+  }
 
   const cfg = await resolveActiveDriveConfig(admin, sub.responsible_user_id || fallbackOwnerId);
   if (!cfg || !cfg.is_verified || !cfg.folder_id) {
@@ -330,34 +394,41 @@ async function syncSingleSubmission(
     .eq('id', submissionId);
 
   const stu = sub.students as {
+    id: string;
     register_no?: string;
     roll_no?: string;
     full_name?: string;
-    academic_years?: { label?: string };
-    semesters?: { label?: string };
   } | null;
+  if (!stu?.id) throw new Error('Student record missing for submission.');
 
-  const rootId = await ensureFolder(token, 'REC IT - Event Certificates', cfg.folder_id);
-  const ayFolder = await ensureFolder(token, stu?.academic_years?.label || '2026-2027', rootId);
-  const semFolder = await ensureFolder(token, stu?.semesters?.label || 'Semester 6', ayFolder);
-  const eventFolder = await ensureFolder(token, `${sub.event_name} - ${sub.event_date}`, semFolder);
-  const studentFolder = await ensureFolder(
-    token,
-    `${stu?.register_no || stu?.roll_no || 'STUDENT'} - ${stu?.full_name || 'Student'}`,
-    eventFolder,
-  );
+  // Q5: Destination Folder / <Roll Number - Student Name> / <Event Name - DD-MM-YYYY - Cert01.ext>
+  const { drive_folder_id: studentFolder, drive_folder_url: studentFolderUrl } =
+    await ensureStudentFolderForConfig(admin, token, cfg.id, cfg.folder_id, stu);
 
   const { data: files } = await admin
     .from('event_certificate_files')
     .select('*')
     .eq('submission_id', submissionId)
+    .eq('is_draft', false)
     .order('file_slot', { ascending: true });
 
-  for (const f of files || []) {
+  if (!files || files.length === 0) {
+    await admin
+      .from('event_certificate_submissions')
+      .update({ drive_sync_status: 'pending', drive_sync_error: 'No submitted certificate files found.' })
+      .eq('id', submissionId);
+    return { ok: false, error: 'No submitted certificate files found.' };
+  }
+
+  const eventDateFormatted = formatDateDMY(sub.event_date);
+  const cleanEvent = sanitizeName(sub.event_name || 'Event');
+
+  for (const f of files) {
     const { data: blob, error: dlErr } = await admin.storage.from('event-certificates').download(f.storage_path);
     if (dlErr || !blob) throw new Error(`Failed to read ${f.file_name} from Supabase Storage.`);
-    const ext = f.file_name.split('.').pop() || 'pdf';
-    const targetName = `Certificate_${String(f.file_slot).padStart(2, '0')}.${ext}`;
+    const ext = f.file_name.split('.').pop()?.toLowerCase() || 'pdf';
+    const slotTag = `Cert${String(f.file_slot).padStart(2, '0')}`;
+    const targetName = `${cleanEvent} - ${eventDateFormatted} - ${slotTag}.${ext}`;
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const uploaded = await uploadOrReplaceFile(token, studentFolder, targetName, f.mime_type, bytes);
     await admin
@@ -377,11 +448,16 @@ async function syncSingleSubmission(
       drive_sync_status: 'synced',
       drive_sync_error: null,
       drive_folder_id: studentFolder,
-      drive_folder_url: `https://drive.google.com/drive/folders/${studentFolder}`,
+      drive_folder_url: studentFolderUrl,
     })
     .eq('id', submissionId);
 
-  return { ok: true, configured: true, drive_folder_id: studentFolder };
+  await admin
+    .from('google_drive_configs')
+    .update({ last_synced_at: new Date().toISOString() })
+    .eq('id', cfg.id);
+
+  return { ok: true, configured: true, drive_folder_id: studentFolder, drive_folder_url: studentFolderUrl };
 }
 
 Deno.serve(async (req) => {
@@ -523,10 +599,27 @@ Deno.serve(async (req) => {
         });
       }
       const cfg = await resolveActiveDriveConfig(admin, callerId);
-      return new Response(JSON.stringify({ ok: true, config: cfg || null }), {
-        status: 200,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      const { count: totalActiveStudents } = await admin
+        .from('students')
+        .select('id', { count: 'exact', head: true })
+        .eq('is_active', true);
+      let createdFoldersCount = 0;
+      if (cfg?.id) {
+        const { count: fc } = await admin
+          .from('google_drive_student_folders')
+          .select('id', { count: 'exact', head: true })
+          .eq('config_id', cfg.id);
+        createdFoldersCount = fc || 0;
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          config: cfg || null,
+          expected_student_folders: totalActiveStudents || 0,
+          created_student_folders: createdFoldersCount,
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
     }
 
     if (action === 'get_oauth_url') {
@@ -742,24 +835,89 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (action === 'sync_all_pending' || action === 'retry_failed') {
+    if (action === 'initialize_student_folders') {
       if (!isAdminOrEH) {
         return new Response(JSON.stringify({ ok: false, error: 'Admin or Event Head role required.' }), {
           status: 403,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      const targetStatuses = action === 'retry_failed' ? ['failed'] : ['pending', 'failed', 'not_configured'];
-      const { data: list } = await admin
+      const cfg = await resolveActiveDriveConfig(admin, callerId);
+      if (!cfg?.is_verified || !cfg?.folder_id) {
+        return new Response(JSON.stringify({ ok: false, error: 'Verify a destination Google Drive folder first.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const token = await resolveDriveToken(admin, cfg.owner_user_id, 'oauth');
+      const batchLimit = Math.min(80, Math.max(10, Number(body.limit || 40)));
+      const { data: allStudents, error: stErr } = await admin
+        .from('students')
+        .select('id, roll_no, register_no, full_name')
+        .eq('is_active', true)
+        .order('roll_no', { ascending: true });
+      if (stErr) throw stErr;
+
+      const { data: existingMapped } = await admin
+        .from('google_drive_student_folders')
+        .select('student_id')
+        .eq('config_id', cfg.id);
+      const existingSet = new Set((existingMapped || []).map((r) => String(r.student_id)));
+      const pendingStudents = (allStudents || []).filter((s) => !existingSet.has(String(s.id))).slice(0, batchLimit);
+
+      let created = 0;
+      let failed = 0;
+      for (const s of pendingStudents) {
+        try {
+          await ensureStudentFolderForConfig(admin, token, cfg.id, cfg.folder_id, s);
+          created++;
+        } catch {
+          failed++;
+        }
+      }
+
+      const { count: totalCreated } = await admin
+        .from('google_drive_student_folders')
+        .select('id', { count: 'exact', head: true })
+        .eq('config_id', cfg.id);
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          expected: (allStudents || []).length,
+          created_this_batch: created,
+          failed_this_batch: failed,
+          total_created: totalCreated || 0,
+          remaining: Math.max(0, (allStudents || []).length - (totalCreated || 0)),
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (action === 'sync_all_pending' || action === 'retry_failed' || action === 'migrate_existing_to_student_folders') {
+      if (!isAdminOrEH) {
+        return new Response(JSON.stringify({ ok: false, error: 'Admin or Event Head role required.' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const query = admin
         .from('event_certificate_submissions')
-        .select('id, event_certificate_files(id)')
-        .in('drive_sync_status', targetStatuses)
-        .limit(50);
+        .select('id, status, event_certificate_files(id, is_draft)')
+        .not('status', 'in', '(awaiting_upload,pending_upload,pending_submission)');
+
+      const { data: list } =
+        action === 'migrate_existing_to_student_folders'
+          ? await query.limit(100)
+          : await query
+              .in('drive_sync_status', action === 'retry_failed' ? ['failed'] : ['pending', 'failed', 'not_configured'])
+              .limit(100);
 
       let synced = 0;
       let failed = 0;
       for (const item of list || []) {
-        if (!item.event_certificate_files || item.event_certificate_files.length === 0) continue;
+        const submittedFiles = (item.event_certificate_files || []).filter((f: { is_draft?: boolean }) => !f.is_draft);
+        if (submittedFiles.length === 0) continue;
         try {
           const r = await syncSingleSubmission(admin, item.id, callerId, true);
           if (r.ok) synced++;

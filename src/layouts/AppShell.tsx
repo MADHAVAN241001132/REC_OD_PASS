@@ -20,6 +20,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { PwaBanners } from '@/features/pwa/PwaHooksAndBanners';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { ZentroBranding } from '@/components/shared/ZentroBranding';
 import { setGlobalLoader } from '@/components/shared/RecLoader';
 import { ProfileDropdown } from '@/components/shared/ProfileDropdown';
 import { RoleSwitcherDropdown } from '@/components/shared/RoleSwitcherDropdown';
@@ -236,6 +237,11 @@ export function AppShell({
             <LogOut className="h-4 w-4 shrink-0" />
             {!collapsed && <span>Logout</span>}
           </button>
+          {!collapsed && (
+            <div className="pt-1 border-t border-border-subtle/70">
+              <ZentroBranding variant="sidebar" />
+            </div>
+          )}
         </div>
       </aside>
 
@@ -411,6 +417,10 @@ export function AppShell({
             );
           })()}
           {children}
+          <footer className="mt-8 pt-4 border-t border-border-subtle/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+            <span>REC PassProof • Rajalakshmi Engineering College</span>
+            <ZentroBranding variant="compact" />
+          </footer>
         </main>
       </div>
 
@@ -558,7 +568,7 @@ export function AppShell({
           </nav>
 
           {/* Sticky Logout Footer */}
-          <div className="p-3 border-t border-border-subtle">
+          <div className="p-3 border-t border-border-subtle space-y-2">
             <button
               type="button"
               onClick={handleLogout}
@@ -567,6 +577,9 @@ export function AppShell({
               <LogOut className="h-4 w-4" />
               <span>Logout</span>
             </button>
+            <div className="flex justify-center pt-1">
+              <ZentroBranding variant="compact" />
+            </div>
           </div>
         </aside>
       </div>

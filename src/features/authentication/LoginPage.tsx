@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { extractErrorMessage } from '@/lib/utils';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { ZentroBranding } from '@/components/shared/ZentroBranding';
 import { setGlobalLoader } from '@/components/shared/RecLoader';
 import { AutoPwaInstallBanner } from '@/components/shared/PwaInstallPrompt';
 
@@ -211,6 +212,9 @@ export function LoginPage() {
         <p className="text-[11px]">
           Affiliated to Anna University | Approved by AICTE, NBA &amp; NAAC
         </p>
+        <div className="pt-2">
+          <ZentroBranding />
+        </div>
       </footer>
     </div>
   );

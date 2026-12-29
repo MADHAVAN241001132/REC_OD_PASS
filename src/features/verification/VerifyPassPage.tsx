@@ -7,6 +7,7 @@ import { PASS_VALIDITY_META } from '@/lib/constants';
 import { formatDateReadable, formatDateTimeIST, formatTime12h, cn } from '@/lib/utils';
 import { CardSkeleton } from '@/components/shared/cards';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { ZentroBranding } from '@/components/shared/ZentroBranding';
 
 export function VerifyPassPage() {
   const { token = '' } = useParams();
@@ -139,6 +140,10 @@ export function VerifyPassPage() {
             </div>
           </div>
         )}
+
+        <div className="pt-2 text-center">
+          <ZentroBranding variant="compact" />
+        </div>
       </div>
     </div>
   );

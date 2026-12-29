@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { RECLogo } from '@/components/shared/RECLogo';
+import { ZentroBranding } from '@/components/shared/ZentroBranding';
 import { cn } from '@/lib/utils';
 
 interface LoaderState {
@@ -123,6 +124,9 @@ export function RecLoader({
           <p className="text-[11px] font-bold text-[#681B91]">{clampedProgress}%</p>
         </div>
       )}
+      <div className="mt-4">
+        <ZentroBranding variant="compact" />
+      </div>
     </div>
   );
 }

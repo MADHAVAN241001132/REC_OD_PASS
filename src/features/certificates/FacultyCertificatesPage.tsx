@@ -23,6 +23,10 @@ import {
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { ProofDocumentViewer } from '@/components/shared/ProofDocumentViewer';
+import {
+  CertificateVerificationWorkspaceModal,
+  type WorkspaceSubmission,
+} from '@/features/certificates/CertificateVerificationWorkspaceModal';
 import { exportRecordsToCsv, sanitizeSpreadsheetCell } from '@/utils/spreadsheet';
 import { buildOfflineEmbeddedCertificatesPdf } from '@/utils/certificatePdfExport';
 import { toast } from 'sonner';
@@ -166,6 +170,8 @@ export function FacultyCertificatesPage() {
   const [resubmitRemarks, setResubmitRemarks] = useState('');
   const [historySubId, setHistorySubId] = useState<string | null>(null);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
+  const [workspaceSub, setWorkspaceSub] = useState<{ sub: WorkspaceSubmission; slot?: number } | null>(null);
+  const [driveMeta, setDriveMeta] = useState<{ expected: number; created: number }>({ expected: 0, created: 0 });
   const [searchParams, setSearchParams] = useSearchParams();
   const [driveFolders, setDriveFolders] = useState<Array<{ id: string; name: string; webViewLink?: string }>>([]);
   const [driveBusy, setDriveBusy] = useState<string | null>(null);
@@ -195,6 +201,10 @@ export function FacultyCertificatesPage() {
       });
       if (!fnErr && fnData?.ok) {
         const cfg = fnData.config ?? null;
+        setDriveMeta({
+          expected: Number(fnData.expected_student_folders || 0),
+          created: Number(fnData.created_student_folders || 0),
+        });
         if (cfg?.folder_url) setDriveFolderUrl(cfg.folder_url);
         return cfg;
       }
@@ -363,16 +373,30 @@ export function FacultyCertificatesPage() {
 
   const stats = useMemo(() => {
     const countOf = (st: string) => allCerts.filter((c) => normalizeCertStatus(c.status) === st).length;
+    const uniqueStudents = new Set(allCerts.map((c) => c.student_id)).size;
     return {
       total: allCerts.length,
+      uniqueStudents,
       awaiting_upload: countOf('awaiting_upload'),
+      pending_submission: countOf('pending_submission'),
       pending_verification: countOf('pending_verification'),
       verified: countOf('verified'),
       rejected: countOf('rejected'),
       resubmission_required: countOf('resubmission_required'),
       exempted_by_admin: countOf('exempted_by_admin'),
+      drive_synced: allCerts.filter((c) => c.drive_sync_status === 'synced').length,
+      drive_pending: allCerts.filter((c) => ['pending', 'uploading', 'not_configured'].includes(c.drive_sync_status)).length,
+      drive_failed: allCerts.filter((c) => c.drive_sync_status === 'failed').length,
     };
   }, [allCerts]);
+
+  function getVisibleSubmittedFiles(row: CertRow) {
+    const norm = normalizeCertStatus(row.status);
+    if (['awaiting_upload', 'pending_submission'].includes(norm)) return [];
+    return [...(row.event_certificate_files ?? [])]
+      .filter((f) => !(f as { is_draft?: boolean }).is_draft)
+      .sort((a, b) => a.file_slot - b.file_slot);
+  }
 
   function applyCertFilterPatch(patch: Partial<CertFilterState>, immediate = false) {
     setDraftFilters((prev) => {
@@ -484,7 +508,7 @@ export function FacultyCertificatesPage() {
     }
   }
 
-  async function handleBulkDriveSync(mode: 'sync_all_pending' | 'retry_failed') {
+  async function handleBulkDriveSync(mode: 'sync_all_pending' | 'retry_failed' | 'migrate_existing_to_student_folders') {
     setDriveBusy(mode);
     try {
       const { data, error } = await supabase.functions.invoke('google-drive-sync', {
@@ -493,7 +517,39 @@ export function FacultyCertificatesPage() {
       if (error) throw error;
       if (!data?.ok) throw new Error(data?.error || 'Google Drive sync failed.');
       toast.success(`Drive sync complete: ${data.synced ?? 0} synced, ${data.failed ?? 0} failed.`);
-      await queryClient.invalidateQueries({ queryKey: ['faculty-cert-submissions'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['faculty-cert-submissions'] }),
+        queryClient.invalidateQueries({ queryKey: ['google-drive-config'] }),
+      ]);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDriveBusy(null);
+    }
+  }
+
+  async function handleInitializeStudentFolders() {
+    setDriveBusy('init_folders');
+    try {
+      let remaining = 1;
+      let totalCreated = 0;
+      let expected = 0;
+      while (remaining > 0) {
+        const { data, error } = await supabase.functions.invoke('google-drive-sync', {
+          body: { action: 'initialize_student_folders', limit: 40 },
+        });
+        if (error) throw error;
+        if (!data?.ok) throw new Error(data?.error || 'Failed to initialize student folders.');
+        expected = Number(data.expected || 0);
+        totalCreated = Number(data.total_created || 0);
+        remaining = Number(data.remaining || 0);
+        setDriveMeta({ expected, created: totalCreated });
+        if (Number(data.created_this_batch || 0) === 0 && Number(data.failed_this_batch || 0) > 0) {
+          break;
+        }
+      }
+      toast.success(`Student-wise folders initialized: ${totalCreated}/${expected}.`);
+      await queryClient.invalidateQueries({ queryKey: ['google-drive-config'] });
     } catch (err) {
       toast.error(extractErrorMessage(err));
     } finally {
@@ -588,23 +644,12 @@ export function FacultyCertificatesPage() {
     }
   }
 
-  async function openPreview(storagePath: string, name: string, mime: string) {
-    const { data, error } = await supabase.storage
-      .from('event-certificates')
-      .createSignedUrl(storagePath, 300);
-    if (error || !data?.signedUrl) {
-      toast.error('Unable to open file preview.');
-      return;
-    }
-    setPreviewFile({ name, mime, url: data.signedUrl });
-  }
-
   async function handleExport(kind: 'pdf_online' | 'pdf_combined' | 'excel' | 'csv') {
     if (kind === 'csv') {
       exportRecordsToCsv(
         'rec_certificate_report',
         filteredCerts.map((c) => {
-          const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
+          const files = getVisibleSubmittedFiles(c);
           return {
             StudentName: c.students?.full_name || '-',
             RegisterNumber: c.students?.register_no || '-',
@@ -654,7 +699,7 @@ export function FacultyCertificatesPage() {
     ];
     const cellLinks: Record<number, Record<string, string>> = {};
     const rows = filteredCerts.map((c, idx) => {
-      const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
+      const files = getVisibleSubmittedFiles(c);
       const f1 = files.find((f) => f.file_slot === 1);
       const f2 = files.find((f) => f.file_slot === 2);
       const f3 = files.find((f) => f.file_slot === 3);
@@ -697,7 +742,7 @@ export function FacultyCertificatesPage() {
       odPassId: c.od_pass_id || '-',
       eventName: c.event_name,
       eventDate: c.event_date,
-      files: [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot),
+      files: getVisibleSubmittedFiles(c),
     }));
 
     const exportOpts = {
@@ -802,7 +847,7 @@ export function FacultyCertificatesPage() {
 
         const passSeg = cleanSeg(c.od_pass_id || `SUB_${String(c.id).slice(0, 8)}`);
 
-        const files = [...(c.event_certificate_files ?? [])].sort((a, b) => a.file_slot - b.file_slot);
+        const files = getVisibleSubmittedFiles(c);
         const relPaths: Record<number, string> = {};
 
         for (const f of files) {
@@ -920,31 +965,41 @@ export function FacultyCertificatesPage() {
 
   return (
     <div className="space-y-4">
-      {/* 7 Accurate Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-        {[
-          { key: 'all', label: 'Total Eligible', value: stats.total },
-          { key: 'awaiting_upload', label: 'Awaiting Upload', value: stats.awaiting_upload },
-          { key: 'pending_verification', label: 'Pending Verification', value: stats.pending_verification },
-          { key: 'verified', label: 'Verified', value: stats.verified },
-          { key: 'rejected', label: 'Rejected', value: stats.rejected },
-          { key: 'resubmission_required', label: 'Resubmission', value: stats.resubmission_required },
-          { key: 'exempted_by_admin', label: 'Exempted', value: stats.exempted_by_admin },
-        ].map((st) => (
-          <button
-            key={st.key}
-            type="button"
-            onClick={() => applyCertFilterPatch({ status: st.key }, true)}
-            className={`text-left rounded-xl border p-3 shadow-rec-card transition ${
-              appliedFilters.status === st.key
-                ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                : 'border-border-subtle bg-surface-white hover:border-primary/40'
-            }`}
-          >
-            <div className="text-[10px] font-bold uppercase tracking-wider text-text-muted">{st.label}</div>
-            <div className="text-xl font-extrabold text-primary-container mt-1">{st.value}</div>
-          </button>
-        ))}
+      {/* Interactive Statistics Dashboard */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+          <span>Click any statistic card to filter matching records</span>
+          <Badge variant="lavender">{stats.uniqueStudents} Unique Student(s)</Badge>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+          {[
+            { label: 'Total Eligible', value: stats.total, patch: { status: 'all', driveStatus: 'all' }, active: appliedFilters.status === 'all' && appliedFilters.driveStatus === 'all' },
+            { label: 'Awaiting Upload', value: stats.awaiting_upload, patch: { status: 'awaiting_upload', driveStatus: 'all' }, active: appliedFilters.status === 'awaiting_upload' },
+            { label: 'Pending Submission', value: stats.pending_submission, patch: { status: 'pending_submission', driveStatus: 'all' }, active: appliedFilters.status === 'pending_submission' },
+            { label: 'Pending Verification', value: stats.pending_verification, patch: { status: 'pending_verification', driveStatus: 'all' }, active: appliedFilters.status === 'pending_verification' },
+            { label: 'Verified', value: stats.verified, patch: { status: 'verified', driveStatus: 'all' }, active: appliedFilters.status === 'verified' },
+            { label: 'Rejected', value: stats.rejected, patch: { status: 'rejected', driveStatus: 'all' }, active: appliedFilters.status === 'rejected' },
+            { label: 'Resubmission Req.', value: stats.resubmission_required, patch: { status: 'resubmission_required', driveStatus: 'all' }, active: appliedFilters.status === 'resubmission_required' },
+            { label: 'Exempted (Admin)', value: stats.exempted_by_admin, patch: { status: 'exempted_by_admin', driveStatus: 'all' }, active: appliedFilters.status === 'exempted_by_admin' },
+            { label: 'Drive Synced', value: stats.drive_synced, patch: { status: 'all', driveStatus: 'synced' }, active: appliedFilters.driveStatus === 'synced' },
+            { label: 'Drive Pending', value: stats.drive_pending, patch: { status: 'all', driveStatus: 'pending' }, active: appliedFilters.driveStatus === 'pending' },
+            { label: 'Drive Failed', value: stats.drive_failed, patch: { status: 'all', driveStatus: 'failed' }, active: appliedFilters.driveStatus === 'failed' },
+          ].map((st) => (
+            <button
+              key={st.label}
+              type="button"
+              onClick={() => applyCertFilterPatch(st.patch, true)}
+              className={`text-left rounded-xl border p-3 shadow-rec-card transition ${
+                st.active
+                  ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                  : 'border-border-subtle bg-surface-white hover:border-primary/40'
+              }`}
+            >
+              <div className="text-[10px] font-bold uppercase tracking-wider text-text-muted">{st.label}</div>
+              <div className="text-xl font-extrabold text-primary-container mt-1">{st.value}</div>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Google Drive OAuth 2.0 Connection Interface */}
@@ -1044,6 +1099,15 @@ export function FacultyCertificatesPage() {
               </label>
               {driveConfigQuery.data?.is_verified && (
                 <>
+                  <Badge variant="lavender">
+                    Student Folders: {driveMeta.created}/{driveMeta.expected}
+                  </Badge>
+                  <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleInitializeStudentFolders()}>
+                    {driveBusy === 'init_folders' ? 'Creating Folders...' : 'Initialize Student Folders'}
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleBulkDriveSync('migrate_existing_to_student_folders')}>
+                    {driveBusy === 'migrate_existing_to_student_folders' ? 'Migrating...' : 'Migrate Existing'}
+                  </Button>
                   <Button type="button" size="sm" variant="outline" disabled={Boolean(driveBusy)} onClick={() => void handleTestDummyUpload()}>
                     {driveBusy === 'dummy' ? 'Testing...' : 'Test Dummy Upload'}
                   </Button>
@@ -1455,21 +1519,25 @@ export function FacultyCertificatesPage() {
                 </div>
               </div>
 
-              {(row.event_certificate_files ?? []).length > 0 && (
+              {getVisibleSubmittedFiles(row).length > 0 ? (
                 <div className="flex flex-wrap gap-2">
-                  {(row.event_certificate_files ?? []).map((f) => (
+                  {getVisibleSubmittedFiles(row).map((f) => (
                     <Button
                       key={f.id}
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => openPreview(f.storage_path, f.file_name, f.mime_type)}
+                      onClick={() => setWorkspaceSub({ sub: row as unknown as WorkspaceSubmission, slot: f.file_slot })}
                     >
                       <Eye className="h-3.5 w-3.5" />
                       Slot {f.file_slot}: {f.file_name}
                     </Button>
                   ))}
                 </div>
+              ) : (
+                <p className="text-xs italic text-text-muted">
+                  Certificate Pending — Student has not submitted final certificate files yet.
+                </p>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border-subtle">
@@ -1496,7 +1564,18 @@ export function FacultyCertificatesPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {(row.event_certificate_files ?? []).length > 0 && row.drive_sync_status !== 'synced' && (
+                  {getVisibleSubmittedFiles(row).length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setWorkspaceSub({ sub: row as unknown as WorkspaceSubmission })}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Verification Workspace
+                    </Button>
+                  )}
+                  {getVisibleSubmittedFiles(row).length > 0 && row.drive_sync_status !== 'synced' && (
                     <Button
                       type="button"
                       size="sm"
@@ -1588,6 +1667,14 @@ export function FacultyCertificatesPage() {
         fileName={previewFile?.name || 'Certificate'}
         mimeType={previewFile?.mime}
         url={previewFile?.url ?? null}
+      />
+
+      <CertificateVerificationWorkspaceModal
+        open={Boolean(workspaceSub)}
+        onOpenChange={(o) => !o && setWorkspaceSub(null)}
+        submission={workspaceSub?.sub ?? null}
+        initialSlot={workspaceSub?.slot}
+        onVerifiedOrUpdated={() => queryClient.invalidateQueries({ queryKey: ['faculty-cert-submissions'] })}
       />
 
       {/* Reject / Resubmission Modal */}
