@@ -6,11 +6,17 @@ import {
   buildRequestApprovedEmail,
   buildRequestReceivedEmail,
   buildRequestRejectedEmail,
+  buildTempPasswordResetEmail,
   buildTestEmail,
+  decryptSecret,
+  encryptSecret,
+  enqueueAndSendEmail,
   formatIST,
+  generateSecureToken,
   getSenderConfig,
   getSmtpStatus,
   sendOfficialEmail,
+  sha256Hex,
 } from '../_shared/emailService.ts';
 
 function jsonRes(body: unknown, status = 200) {
@@ -18,22 +24,6 @@ function jsonRes(body: unknown, status = 200) {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
-}
-
-async function sha256Hex(input: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function generateSecureToken(): string {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
 }
 
 function generateTemporaryPassword(): string {
@@ -530,9 +520,11 @@ Deno.serve(async (req) => {
       if (policy.autoEmailEnabled) {
         const tpl = buildPasswordChangedEmail({
           userName: reqRow.user_name,
+          registeredEmail: reqRow.user_email,
           changedAtIST: formatIST(nowIso),
         });
-        await sendOfficialEmail(admin, {
+        await enqueueAndSendEmail(admin, {
+          idempotencyKey: `pwd_changed:${reqRow.id}:${nowIso}`,
           to: reqRow.user_email,
           recipientUserId: reqRow.user_id,
           requestId: reqRow.id,
@@ -545,6 +537,101 @@ Deno.serve(async (req) => {
       }
 
       return jsonRes({ ok: true, message: 'Password updated successfully.' });
+    }
+
+    // ------------------------------------------------------------------
+    // 3B. PUBLIC: Retrieve One-Time Temporary Credential
+    // ------------------------------------------------------------------
+    if (action === 'retrieve_temp_password') {
+      const token = String(body?.token || '').trim();
+      if (!token) {
+        return jsonRes({ valid: false, error: 'Missing retrieval token.' }, 400);
+      }
+      const hash = await sha256Hex(token);
+      const { data: reqRow } = await admin
+        .from('password_reset_requests')
+        .select('id, request_code, user_name, user_email, status, temp_retrieval_encrypted, temp_retrieval_used_at, temp_retrieval_expires_at')
+        .eq('temp_retrieval_token_hash', hash)
+        .maybeSingle();
+
+      if (!reqRow) {
+        return jsonRes({
+          valid: false,
+          reason: 'invalid',
+          error: 'This temporary password link is invalid or has already been used.',
+        });
+      }
+      if (reqRow.temp_retrieval_used_at || reqRow.status === 'completed') {
+        return jsonRes({
+          valid: false,
+          reason: 'used',
+          error: 'This one-time temporary password link has already been used.',
+        });
+      }
+      if (reqRow.status === 'cancelled' || reqRow.status === 'rejected') {
+        return jsonRes({
+          valid: false,
+          reason: reqRow.status,
+          error: 'This password reset request is no longer active.',
+        });
+      }
+      if (
+        !reqRow.temp_retrieval_expires_at ||
+        new Date(reqRow.temp_retrieval_expires_at).getTime() < Date.now()
+      ) {
+        await admin
+          .from('password_reset_requests')
+          .update({
+            status: 'expired',
+            temp_retrieval_token_hash: null,
+            temp_retrieval_encrypted: null,
+          })
+          .eq('id', reqRow.id);
+        return jsonRes({
+          valid: false,
+          reason: 'expired',
+          error: 'This temporary password link has expired. Please request a new password reset or contact the Administrator.',
+        });
+      }
+
+      if (!reqRow.temp_retrieval_encrypted) {
+        return jsonRes({
+          valid: false,
+          reason: 'unavailable',
+          error: 'Temporary credential is no longer available. Please contact the Administrator.',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: claimed } = await admin
+        .from('password_reset_requests')
+        .update({
+          temp_retrieval_used_at: nowIso,
+          temp_retrieval_token_hash: null,
+          temp_retrieval_encrypted: null,
+        })
+        .eq('id', reqRow.id)
+        .is('temp_retrieval_used_at', null)
+        .select('id')
+        .maybeSingle();
+
+      if (!claimed) {
+        return jsonRes({
+          valid: false,
+          reason: 'used',
+          error: 'This one-time temporary password link has already been used.',
+        });
+      }
+
+      const tempPassword = await decryptSecret(reqRow.temp_retrieval_encrypted);
+      return jsonRes({
+        valid: true,
+        request_code: reqRow.request_code,
+        user_name: reqRow.user_name,
+        user_email: reqRow.user_email,
+        temporary_password: tempPassword,
+        expires_at: reqRow.temp_retrieval_expires_at,
+      });
     }
 
     // ------------------------------------------------------------------
@@ -564,19 +651,44 @@ Deno.serve(async (req) => {
         .maybeSingle();
 
       if (prof && policy.autoEmailEnabled) {
+        // Link to latest completed reset request if created within the last 7 days
+        const { data: latestReq } = await admin
+          .from('password_reset_requests')
+          .select('id, email_status')
+          .eq('user_id', prof.id)
+          .eq('status', 'completed')
+          .order('completed_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const nowIso = new Date().toISOString();
         const tpl = buildPasswordChangedEmail({
           userName: prof.full_name,
-          changedAtIST: formatIST(),
+          registeredEmail: prof.email,
+          changedAtIST: formatIST(nowIso),
         });
-        await sendOfficialEmail(admin, {
+        const sendRes = await enqueueAndSendEmail(admin, {
+          idempotencyKey: `pwd_changed_user:${prof.id}:${Math.floor(Date.now() / 10_000)}`,
           to: prof.email,
           recipientUserId: prof.id,
+          requestId: latestReq?.id ?? null,
           category: 'password_changed',
           subject: tpl.subject,
           text: tpl.text,
           html: tpl.html,
           maxRetries: policy.maxEmailRetries,
+          createdBy: prof.id,
         });
+
+        if (latestReq?.id) {
+          await admin
+            .from('password_reset_requests')
+            .update({
+              email_status: sendRes.ok ? 'accepted_by_smtp' : 'failed',
+              last_email_error: sendRes.ok ? null : (sendRes.error ?? 'Failed'),
+            })
+            .eq('id', latestReq.id);
+        }
       }
       return jsonRes({ ok: true });
     }
@@ -775,12 +887,11 @@ Deno.serve(async (req) => {
           });
         }
       } else {
-        // Temporary Password method (one-time delivery to Admin UI, never emailed)
+        // Temporary Password method (unique credential + single-use retrieval email)
         const customPw = String(body?.custom_temp_password || '').trim();
         const tempPassword = customPw || generateTemporaryPassword();
         const pwErr = validatePasswordPolicy(tempPassword, policy);
         if (pwErr) {
-          // Revert status back to pending_approval on validation failure
           await admin
             .from('password_reset_requests')
             .update({ status: 'pending_approval', reset_method: null, processed_at: null })
@@ -809,20 +920,72 @@ Deno.serve(async (req) => {
           // Non-fatal
         }
 
+        const retrievalToken = generateSecureToken();
+        const retrievalHash = await sha256Hex(retrievalToken);
+        const encryptedTemp = await encryptSecret(tempPassword);
+        const retrievalUrl = `${PRODUCTION_APP_URL}/reset-password?temp_token=${encodeURIComponent(retrievalToken)}`;
+
         await admin
           .from('password_reset_requests')
           .update({
             status: 'awaiting_password_change',
             temp_password_expires_at: expiresAtIso,
-            email_status: 'not_sent',
+            temp_retrieval_token_hash: retrievalHash,
+            temp_retrieval_encrypted: encryptedTemp,
+            temp_retrieval_expires_at: expiresAtIso,
+            email_status: 'queued',
           })
           .eq('id', claimed.id);
+
+        let emailSent = false;
+        let emailError: string | undefined;
+        if (policy.autoEmailEnabled) {
+          const tpl = buildTempPasswordResetEmail({
+            userName: claimed.user_name,
+            registeredEmail: claimed.user_email,
+            retrievalUrl,
+            resetAtIST: formatIST(nowIso),
+            validityLabel: formatDurationLabel(validityMinutes),
+          });
+          const sendRes = await enqueueAndSendEmail(admin, {
+            idempotencyKey: `temp_reset:${claimed.id}:${nowIso}`,
+            to: claimed.user_email,
+            recipientUserId: claimed.user_id,
+            requestId: claimed.id,
+            category: 'password_reset_temp_password',
+            subject: tpl.subject,
+            text: tpl.text,
+            html: tpl.html,
+            maxRetries: policy.maxEmailRetries,
+            createdBy: adminCheck.userId,
+          });
+          emailSent = sendRes.ok;
+          emailError = sendRes.error;
+
+          await admin
+            .from('password_reset_requests')
+            .update({
+              email_status: sendRes.ok ? 'accepted_by_smtp' : 'failed',
+              last_email_error: sendRes.ok ? null : (sendRes.error ?? 'Failed'),
+            })
+            .eq('id', claimed.id);
+
+          await admin.from('password_reset_audit_logs').insert({
+            request_id: claimed.id,
+            actor_user_id: adminCheck.userId,
+            actor_name: adminCheck.fullName,
+            event_type: sendRes.ok ? 'email_sent' : 'email_failed',
+            details: sendRes.ok ? { log_id: sendRes.logId } : { error: sendRes.error },
+          });
+        }
 
         return jsonRes({
           ok: true,
           status: 'awaiting_password_change',
           temporary_password: tempPassword,
           expires_at: expiresAtIso,
+          email_sent: emailSent,
+          email_error: emailError,
         });
       }
     }
@@ -946,14 +1109,96 @@ Deno.serve(async (req) => {
         .eq('id', requestId)
         .maybeSingle();
 
-      if (!reqRow || reqRow.reset_method !== 'secure_link') {
-        return jsonRes({ error: 'Only approved Secure Link requests can resend reset emails.' }, 400);
+      if (!reqRow) {
+        return jsonRes({ error: 'Password reset request not found.' }, 404);
+      }
+      if (reqRow.status === 'completed') {
+        return jsonRes({ error: 'Use Resend Confirmation Email for completed requests.' }, 400);
+      }
+
+      const nowIso = new Date().toISOString();
+
+      if (reqRow.reset_method === 'temporary_password') {
+        if (reqRow.temp_retrieval_used_at || !reqRow.temp_retrieval_encrypted) {
+          return jsonRes(
+            {
+              error:
+                'The temporary credential has already been retrieved or is unavailable. Cancel this request or issue a new password reset.',
+            },
+            400,
+          );
+        }
+        if (
+          reqRow.temp_password_expires_at &&
+          new Date(reqRow.temp_password_expires_at).getTime() < Date.now()
+        ) {
+          return jsonRes(
+            { error: 'The temporary credential has expired. Please issue a new password reset.' },
+            400,
+          );
+        }
+
+        const retrievalToken = generateSecureToken();
+        const retrievalHash = await sha256Hex(retrievalToken);
+        const retrievalUrl = `${PRODUCTION_APP_URL}/reset-password?temp_token=${encodeURIComponent(retrievalToken)}`;
+        const validityMinutes = reqRow.validity_minutes || policy.tempCredValidityHours * 60;
+
+        await admin
+          .from('password_reset_requests')
+          .update({
+            temp_retrieval_token_hash: retrievalHash,
+            email_status: 'queued',
+          })
+          .eq('id', reqRow.id);
+
+        const tpl = buildTempPasswordResetEmail({
+          userName: reqRow.user_name,
+          registeredEmail: reqRow.user_email,
+          retrievalUrl,
+          resetAtIST: formatIST(reqRow.processed_at || nowIso),
+          validityLabel: formatDurationLabel(validityMinutes),
+        });
+
+        const sendRes = await enqueueAndSendEmail(admin, {
+          idempotencyKey: `temp_resend:${reqRow.id}:${nowIso}`,
+          to: reqRow.user_email,
+          recipientUserId: reqRow.user_id,
+          requestId: reqRow.id,
+          category: 'password_reset_temp_password',
+          subject: tpl.subject,
+          text: tpl.text,
+          html: tpl.html,
+          maxRetries: policy.maxEmailRetries,
+          createdBy: adminCheck.userId,
+        });
+
+        await admin
+          .from('password_reset_requests')
+          .update({
+            email_status: sendRes.ok ? 'accepted_by_smtp' : 'failed',
+            last_email_error: sendRes.ok ? null : (sendRes.error ?? 'Failed'),
+          })
+          .eq('id', reqRow.id);
+
+        await admin.from('password_reset_audit_logs').insert({
+          request_id: reqRow.id,
+          actor_user_id: adminCheck.userId,
+          actor_name: adminCheck.fullName,
+          event_type: 'email_retried',
+          details: { ok: sendRes.ok, error: sendRes.error ?? null },
+        });
+
+        if (!sendRes.ok) return jsonRes({ ok: false, error: sendRes.error }, 502);
+        return jsonRes({ ok: true });
+      }
+
+      if (reqRow.reset_method !== 'secure_link') {
+        return jsonRes({ error: 'Unsupported reset method for email resend.' }, 400);
       }
 
       const rawToken = generateSecureToken();
       const tokenHash = await sha256Hex(rawToken);
       const validityMinutes = reqRow.validity_minutes || policy.linkValidityMinutes;
-      const nowIso = new Date().toISOString();
       const expiresAtIso = new Date(Date.now() + validityMinutes * 60_000).toISOString();
       const resetUrl = `${PRODUCTION_APP_URL}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
@@ -974,7 +1219,8 @@ Deno.serve(async (req) => {
         resetUrl,
       });
 
-      const sendRes = await sendOfficialEmail(admin, {
+      const sendRes = await enqueueAndSendEmail(admin, {
+        idempotencyKey: `link_resend:${reqRow.id}:${nowIso}`,
         to: reqRow.user_email,
         recipientUserId: reqRow.user_id,
         requestId: reqRow.id,
@@ -1006,6 +1252,60 @@ Deno.serve(async (req) => {
       if (!sendRes.ok) {
         return jsonRes({ ok: false, error: sendRes.error }, 502);
       }
+      return jsonRes({ ok: true });
+    }
+
+    if (action === 'admin_resend_confirmation') {
+      const requestId = String(body?.request_id || '').trim();
+      if (!requestId) return jsonRes({ error: 'request_id is required.' }, 400);
+
+      const { data: reqRow } = await admin
+        .from('password_reset_requests')
+        .select('*')
+        .eq('id', requestId)
+        .maybeSingle();
+
+      if (!reqRow || reqRow.status !== 'completed') {
+        return jsonRes({ error: 'Confirmation emails can only be sent for completed requests.' }, 400);
+      }
+
+      const nowIso = new Date().toISOString();
+      const tpl = buildPasswordChangedEmail({
+        userName: reqRow.user_name,
+        registeredEmail: reqRow.user_email,
+        changedAtIST: formatIST(reqRow.completed_at || nowIso),
+      });
+
+      const sendRes = await enqueueAndSendEmail(admin, {
+        idempotencyKey: `confirm_resend:${reqRow.id}:${nowIso}`,
+        to: reqRow.user_email,
+        recipientUserId: reqRow.user_id,
+        requestId: reqRow.id,
+        category: 'password_changed',
+        subject: tpl.subject,
+        text: tpl.text,
+        html: tpl.html,
+        maxRetries: policy.maxEmailRetries,
+        createdBy: adminCheck.userId,
+      });
+
+      await admin
+        .from('password_reset_requests')
+        .update({
+          email_status: sendRes.ok ? 'accepted_by_smtp' : 'failed',
+          last_email_error: sendRes.ok ? null : (sendRes.error ?? 'Failed'),
+        })
+        .eq('id', reqRow.id);
+
+      await admin.from('password_reset_audit_logs').insert({
+        request_id: reqRow.id,
+        actor_user_id: adminCheck.userId,
+        actor_name: adminCheck.fullName,
+        event_type: 'email_retried',
+        details: { type: 'confirmation_resend', ok: sendRes.ok, error: sendRes.error ?? null },
+      });
+
+      if (!sendRes.ok) return jsonRes({ ok: false, error: sendRes.error }, 502);
       return jsonRes({ ok: true });
     }
 

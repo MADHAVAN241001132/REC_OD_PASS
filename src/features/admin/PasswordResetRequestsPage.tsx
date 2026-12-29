@@ -42,6 +42,7 @@ import {
   adminApproveReset,
   adminCancelReset,
   adminRejectReset,
+  adminResendConfirmationEmail,
   adminResendResetEmail,
 } from '@/services/passwordRecoveryService';
 import { extractErrorMessage, formatDateTimeIST } from '@/lib/utils';
@@ -349,7 +350,20 @@ export function PasswordResetRequestsPage() {
     setActionBusyId(row.id);
     try {
       await adminResendResetEmail(row.id);
-      toast.success('Fresh recovery link generated and email sent.');
+      toast.success('Official password reset email sent from recpassproof@gmail.com.');
+      invalidateAll();
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleResendConfirmation = async (row: ResetRequestRow) => {
+    setActionBusyId(row.id);
+    try {
+      await adminResendConfirmationEmail(row.id);
+      toast.success('Password change confirmation email sent from recpassproof@gmail.com.');
       invalidateAll();
     } catch (err) {
       toast.error(extractErrorMessage(err));
@@ -693,7 +707,9 @@ export function PasswordResetRequestsPage() {
                         </>
                       )}
 
-                      {req.status === 'email_failed' && req.reset_method === 'secure_link' && (
+                      {(req.status === 'email_failed' ||
+                        (req.email_status === 'failed' &&
+                          ['approved', 'awaiting_password_change', 'email_sent'].includes(req.status))) && (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -705,8 +721,10 @@ export function PasswordResetRequestsPage() {
                         </Button>
                       )}
 
-                      {['awaiting_password_change', 'email_sent', 'expired'].includes(req.status) &&
-                        req.reset_method === 'secure_link' && (
+                      {['approved', 'awaiting_password_change', 'email_sent', 'expired'].includes(
+                        req.status,
+                      ) &&
+                        req.email_status !== 'failed' && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -714,9 +732,21 @@ export function PasswordResetRequestsPage() {
                             onClick={() => void handleResendEmail(req)}
                           >
                             <Send className="h-4 w-4" />
-                            Resend Reset Email
+                            {req.email_status === 'not_sent' ? 'Send Reset Email' : 'Resend Reset Email'}
                           </Button>
                         )}
+
+                      {req.status === 'completed' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isBusy}
+                          onClick={() => void handleResendConfirmation(req)}
+                        >
+                          <Send className="h-4 w-4" />
+                          Resend Confirmation Email
+                        </Button>
+                      )}
 
                       {ACTIVE_STATUSES.has(req.status) && (
                         <Button

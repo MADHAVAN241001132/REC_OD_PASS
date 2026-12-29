@@ -155,9 +155,15 @@ export function UserManagementPage() {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      toast.success(
-        `Password reset for ${resetTarget.full_name}. Mandatory password change will be enforced on next login.`,
-      );
+      if (data?.email_sent) {
+        toast.success(
+          `Password reset for ${resetTarget.full_name} and notification email sent from recpassproof@gmail.com.`,
+        );
+      } else {
+        toast.warning(
+          `Password reset for ${resetTarget.full_name}, but email delivery failed: ${data?.email_error || 'Check SMTP logs.'}`,
+        );
+      }
       setResetTarget(null);
       setResetPassword('');
       setShowResetPw(false);

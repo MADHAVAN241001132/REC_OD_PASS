@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Copy,
   KeyRound,
   Loader2,
   ShieldCheck,
@@ -11,7 +12,9 @@ import {
 import { toast } from 'sonner';
 import {
   completeResetWithToken,
+  retrieveTempPassword,
   validateResetToken,
+  type RetrieveTempPasswordResponse,
   type ValidateTokenResponse,
 } from '@/services/passwordRecoveryService';
 import { Button } from '@/components/ui/button';
@@ -19,15 +22,17 @@ import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/shared/PasswordInput';
 import { RECLogo } from '@/components/shared/RECLogo';
 import { ZentroBranding } from '@/components/shared/ZentroBranding';
-import { extractErrorMessage } from '@/lib/utils';
+import { extractErrorMessage, formatDateTimeIST } from '@/lib/utils';
 
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const token = (searchParams.get('token') || '').trim();
+  const tempToken = (searchParams.get('temp_token') || '').trim();
 
   const [checking, setChecking] = useState(true);
   const [tokenInfo, setTokenInfo] = useState<ValidateTokenResponse | null>(null);
+  const [tempInfo, setTempInfo] = useState<RetrieveTempPasswordResponse | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,6 +41,22 @@ export function ResetPasswordPage() {
 
   useEffect(() => {
     let active = true;
+    if (tempToken) {
+      retrieveTempPassword(tempToken)
+        .then((res) => {
+          if (active) setTempInfo(res);
+        })
+        .catch(() => {
+          if (active) setTempInfo({ valid: false, reason: 'invalid' });
+        })
+        .finally(() => {
+          if (active) setChecking(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
     if (!token) {
       setTokenInfo({ valid: false, reason: 'missing' });
       setChecking(false);
@@ -54,7 +75,7 @@ export function ResetPasswordPage() {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, tempToken]);
 
   const policy = tokenInfo?.policy ?? {
     minLength: 8,
@@ -110,7 +131,9 @@ export function ResetPasswordPage() {
           <div className="flex flex-col items-center text-center space-y-2">
             <RECLogo variant="login" />
             <div className="w-10 h-1 rounded-full bg-secondary-container" />
-            <h1 className="text-xl font-bold text-primary">Reset Your Password</h1>
+            <h1 className="text-xl font-bold text-primary">
+              {tempToken ? 'Temporary Login Credential' : 'Reset Your Password'}
+            </h1>
           </div>
 
           {checking ? (
@@ -118,6 +141,78 @@ export function ResetPasswordPage() {
               <Loader2 className="h-6 w-6 animate-spin text-primary" />
               <span>Verifying your secure recovery link...</span>
             </div>
+          ) : tempToken ? (
+            tempInfo?.valid && tempInfo.temporary_password ? (
+              <div className="space-y-4">
+                <div className="rounded-xl bg-[#E8F5E9] border border-[#C8E6C9] p-4 text-xs text-[#1E5E24] space-y-1">
+                  <p className="font-bold">One-Time Temporary Credential Retrieved</p>
+                  <p>
+                    Use this temporary password to log in as{' '}
+                    <strong>{tempInfo.user_email}</strong>. You will be required to set a new
+                    permanent password immediately after signing in.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border-subtle bg-surface-container-low p-3.5 space-y-2">
+                  <div className="text-[11px] text-text-muted font-semibold uppercase">
+                    Temporary Password (Single-Use View)
+                  </div>
+                  <div className="flex items-center justify-between gap-2 bg-surface-white border border-border-subtle rounded-lg px-3 py-2.5">
+                    <span className="font-mono text-base font-bold text-primary select-all">
+                      {tempInfo.temporary_password}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(tempInfo.temporary_password || '');
+                        toast.success('Temporary password copied.');
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy
+                    </Button>
+                  </div>
+                  {tempInfo.expires_at && (
+                    <div className="text-[11px] text-text-muted">
+                      Expires: {formatDateTimeIST(tempInfo.expires_at)}
+                    </div>
+                  )}
+                </div>
+
+                <Button asChild className="w-full">
+                  <Link to="/login">Proceed to Login</Link>
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div
+                  role="alert"
+                  className="rounded-xl bg-[#FFEBEE] border border-[#FFCDD2] p-4 text-xs sm:text-sm text-[#B71C1C] flex items-start gap-3"
+                >
+                  <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-bold">Temporary Credential Link Unavailable</p>
+                    <p>
+                      {tempInfo?.error ||
+                        'This temporary credential link is invalid, expired, or has already been viewed.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Button asChild className="flex-1">
+                    <Link to="/forgot-password">Request New Reset</Link>
+                  </Button>
+                  <Button asChild variant="outline" className="flex-1">
+                    <Link to="/login">
+                      <ArrowLeft className="h-4 w-4" />
+                      Back to Login
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            )
           ) : done ? (
             <div className="space-y-4">
               <div className="rounded-xl bg-[#E8F5E9] border border-[#C8E6C9] p-4 text-xs sm:text-sm text-[#1E5E24] flex items-start gap-3">

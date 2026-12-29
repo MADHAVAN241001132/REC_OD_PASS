@@ -81,7 +81,7 @@ export function ChangePasswordPage() {
       const { error: completeErr } = await supabase.rpc('complete_first_login_password_change');
       if (completeErr) throw completeErr;
 
-      void notifyPasswordChanged();
+      await notifyPasswordChanged();
 
       await refreshProfile();
       if (user?.role) {

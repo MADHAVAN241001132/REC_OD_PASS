@@ -78,6 +78,21 @@ export async function validateResetToken(token: string): Promise<ValidateTokenRe
   return callPublic({ action: 'validate_token', token });
 }
 
+export interface RetrieveTempPasswordResponse {
+  valid: boolean;
+  reason?: string;
+  error?: string;
+  request_code?: string;
+  user_name?: string;
+  user_email?: string;
+  temporary_password?: string;
+  expires_at?: string;
+}
+
+export async function retrieveTempPassword(tempToken: string): Promise<RetrieveTempPasswordResponse> {
+  return callPublic({ action: 'retrieve_temp_password', token: tempToken });
+}
+
 export async function completeResetWithToken(
   token: string,
   newPassword: string,
@@ -139,6 +154,13 @@ export async function adminCancelReset(requestId: string): Promise<{ ok: boolean
 export async function adminResendResetEmail(requestId: string): Promise<{ ok: boolean }> {
   return callAuthenticated({
     action: 'admin_resend_email',
+    request_id: requestId,
+  });
+}
+
+export async function adminResendConfirmationEmail(requestId: string): Promise<{ ok: boolean }> {
+  return callAuthenticated({
+    action: 'admin_resend_confirmation',
     request_id: requestId,
   });
 }

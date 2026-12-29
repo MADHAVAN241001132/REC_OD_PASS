@@ -53,6 +53,53 @@ export function escapeHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function generateSecureToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+async function getAesKey(): Promise<CryptoKey> {
+  const rawSecret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 'rec-passproof-fallback-key';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawSecret));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+export async function encryptSecret(plaintext: string): Promise<string> {
+  const key = await getAesKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(plaintext),
+  );
+  const combined = new Uint8Array(iv.length + encrypted.byteLength);
+  combined.set(iv, 0);
+  combined.set(new Uint8Array(encrypted), iv.length);
+  return btoa(String.fromCharCode(...combined));
+}
+
+export async function decryptSecret(encoded: string): Promise<string> {
+  const key = await getAesKey();
+  const bin = atob(encoded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const iv = bytes.slice(0, 12);
+  const ciphertext = bytes.slice(12);
+  const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+  return new TextDecoder().decode(decrypted);
+}
+
 export function getSmtpStatus(): SmtpStatusInfo {
   const host = (Deno.env.get('SMTP_HOST') || 'smtp.gmail.com').trim();
   const port = Number(Deno.env.get('SMTP_PORT') || 587);
@@ -280,19 +327,84 @@ Powered by ZENTRO NETWORKS`;
   };
 }
 
+export function buildTempPasswordResetEmail(params: {
+  userName: string;
+  registeredEmail: string;
+  retrievalUrl: string;
+  resetAtIST: string;
+  validityLabel: string;
+}) {
+  const subject = 'REC PassProof — Your Password Has Been Reset';
+  const text = `Dear ${params.userName},
+
+Your REC PassProof account password has been reset by the Administrator.
+
+Registered Email: ${params.registeredEmail}
+
+Your temporary login credential is available here:
+${params.retrievalUrl}
+
+Please use your temporary credential to log in and immediately create a new password.
+
+Login URL:
+${PRODUCTION_APP_URL}/
+
+Password Reset Date: ${params.resetAtIST}
+Credential Validity: ${params.validityLabel}
+
+If you did not request this action, please contact the Administrator immediately.
+
+Regards,
+REC PassProof Administration
+Rajalakshmi Engineering College
+
+Powered by ZENTRO NETWORKS`;
+
+  const bodyHtml = `
+    <p style="margin:0 0 14px 0;">Dear <strong>${escapeHtml(params.userName)}</strong>,</p>
+    <p style="margin:0 0 12px 0;">Your <strong>REC PassProof</strong> account password has been reset by the Administrator.</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F7F3FC; border:1px solid #E3D7F4; border-radius:8px; margin:16px 0;">
+      <tr><td style="padding:12px 16px; font-size:13px;">
+        <div><strong>Registered Email:</strong> ${escapeHtml(params.registeredEmail)}</div>
+        <div style="margin-top:4px;"><strong>Password Reset Date:</strong> ${escapeHtml(params.resetAtIST)}</div>
+        <div style="margin-top:4px;"><strong>Credential Validity:</strong> ${escapeHtml(params.validityLabel)}</div>
+        <div style="margin-top:4px;"><strong>Login URL:</strong> <a href="${PRODUCTION_APP_URL}/" style="color:#4A0072;">${PRODUCTION_APP_URL}/</a></div>
+      </td></tr>
+    </table>
+    <p style="margin:12px 0 0 0;">Click the secure button below to retrieve your one-time temporary login credential, then log in and immediately create a new password.</p>
+    <p style="margin:10px 0 0 0; font-size:13px; color:#B71C1C;">If you did not request this action, please contact the Administrator immediately.</p>
+  `;
+
+  return {
+    subject,
+    text,
+    html: wrapEmailHtml({
+      title: subject,
+      preheader: 'Your REC PassProof password has been reset by the Administrator.',
+      bodyHtml,
+      ctaLabel: 'Access Temporary Password',
+      ctaUrl: params.retrievalUrl,
+    }),
+  };
+}
+
 export function buildPasswordChangedEmail(params: {
   userName: string;
+  registeredEmail: string;
   changedAtIST: string;
 }) {
-  const loginUrl = `${PRODUCTION_APP_URL}/login`;
+  const loginUrl = `${PRODUCTION_APP_URL}/`;
   const subject = 'REC PassProof — Password Changed Successfully';
   const text = `Dear ${params.userName},
 
 Your REC PassProof account password has been successfully changed.
 
+Registered Email: ${params.registeredEmail}
 Changed On: ${params.changedAtIST}
 
-You can now log in using your new password:
+You can now log in using your newly configured password.
+
+Login URL:
 ${loginUrl}
 
 If you did not perform this action, please contact the Administrator immediately.
@@ -308,8 +420,10 @@ Powered by ZENTRO NETWORKS`;
     <p style="margin:0 0 12px 0;">Your <strong>REC PassProof</strong> account password has been successfully changed.</p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#EDF7ED; border:1px solid #C8E6C9; border-radius:8px; margin:16px 0;">
       <tr><td style="padding:12px 16px; font-size:13px; color:#1E5E24;">
-        <div><strong>Changed On:</strong> ${escapeHtml(params.changedAtIST)}</div>
-        <div style="margin-top:4px;">You can now log in using your new password.</div>
+        <div><strong>Registered Email:</strong> ${escapeHtml(params.registeredEmail)}</div>
+        <div style="margin-top:4px;"><strong>Changed On:</strong> ${escapeHtml(params.changedAtIST)}</div>
+        <div style="margin-top:4px;"><strong>Login URL:</strong> <a href="${loginUrl}" style="color:#1E5E24;">${loginUrl}</a></div>
+        <div style="margin-top:4px;">You can now log in using your newly configured password.</div>
       </td></tr>
     </table>
     <p style="margin:12px 0 0 0; font-size:13px; color:#B71C1C;">If you did not perform this action, please contact the Administrator immediately.</p>
@@ -523,4 +637,78 @@ export async function sendOfficialEmail(
     }
     return { ok: false, logId, status: 'failed', error: safeMsg };
   }
+}
+
+export async function enqueueAndSendEmail(
+  admin: SupabaseClient,
+  params: {
+    idempotencyKey: string;
+    to: string;
+    recipientUserId?: string | null;
+    requestId?: string | null;
+    category: EmailCategory;
+    subject: string;
+    text: string;
+    html: string;
+    maxRetries?: number;
+    createdBy?: string | null;
+  },
+): Promise<{ ok: boolean; logId: string | null; status: 'accepted_by_smtp' | 'failed'; error?: string; messageId?: string; duplicate?: boolean }> {
+  const { data: existing } = await admin
+    .from('email_outbox')
+    .select('id, status')
+    .eq('idempotency_key', params.idempotencyKey)
+    .maybeSingle();
+
+  if (existing && (existing.status === 'accepted_by_smtp' || existing.status === 'delivered')) {
+    return { ok: true, logId: null, status: 'accepted_by_smtp', duplicate: true };
+  }
+
+  const { data: outboxRow } = await admin
+    .from('email_outbox')
+    .upsert(
+      {
+        idempotency_key: params.idempotencyKey,
+        request_id: params.requestId ?? null,
+        recipient_user_id: params.recipientUserId ?? null,
+        recipient_email: params.to,
+        category: params.category,
+        subject: params.subject,
+        text_body: params.text,
+        html_body: params.html,
+        status: 'sending',
+        max_retries: params.maxRetries ?? 3,
+        created_by: params.createdBy ?? null,
+      },
+      { onConflict: 'idempotency_key' },
+    )
+    .select('id, attempts')
+    .maybeSingle();
+
+  const res = await sendOfficialEmail(admin, {
+    to: params.to,
+    recipientUserId: params.recipientUserId,
+    requestId: params.requestId,
+    category: params.category,
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
+    retryCount: outboxRow?.attempts ?? 0,
+    maxRetries: params.maxRetries ?? 3,
+    createdBy: params.createdBy,
+  });
+
+  if (outboxRow?.id) {
+    await admin
+      .from('email_outbox')
+      .update({
+        status: res.ok ? 'accepted_by_smtp' : 'failed',
+        attempts: (outboxRow.attempts ?? 0) + 1,
+        last_error: res.ok ? null : (res.error ?? 'SMTP send failed'),
+        sent_at: res.ok ? new Date().toISOString() : null,
+      })
+      .eq('id', outboxRow.id);
+  }
+
+  return res;
 }
