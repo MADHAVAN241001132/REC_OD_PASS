@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/shared/PasswordInput';
 import { setGlobalLoader } from '@/components/shared/RecLoader';
+import { notifyPasswordChanged } from '@/services/passwordRecoveryService';
 import { extractErrorMessage } from '@/lib/utils';
 
 const schema = z
@@ -80,6 +81,8 @@ export function ChangePasswordPage() {
       const { error: completeErr } = await supabase.rpc('complete_first_login_password_change');
       if (completeErr) throw completeErr;
 
+      void notifyPasswordChanged();
+
       await refreshProfile();
       if (user?.role) {
         navigate(ROLE_HOME_ROUTES[user.role], { replace: true });
@@ -106,7 +109,7 @@ export function ChangePasswordPage() {
             </h1>
             <p className="text-xs text-text-muted">
               {user?.must_change_password
-                ? 'First-login security requirement: replace your temporary password before continuing.'
+                ? 'Your password has been reset by the Administrator or requires first-login activation. Please create a new password to continue.'
                 : 'Update your PassProof account credentials.'}
             </p>
           </div>

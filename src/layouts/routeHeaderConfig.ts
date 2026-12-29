@@ -131,6 +131,11 @@ const EXACT_ROUTE_HEADERS: Record<string, Omit<RouteHeaderMeta, 'roleLabel'>> = 
     description: 'Process user support tickets, review private attachments, communicate with requesters, and track resolution.',
     icon: LifeBuoy,
   },
+  '/admin/password-resets': {
+    title: 'Password Reset Requests',
+    description: 'Review, approve, reject, and audit all institutional password recovery requests.',
+    icon: Settings,
+  },
   '/admin/settings': {
     title: 'System Settings & Institutional Policies',
     description: 'Configure timezone, OD revocation policies, proof-view enforcement, and security defaults.',

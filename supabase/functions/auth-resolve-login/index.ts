@@ -54,7 +54,7 @@ Deno.serve(async (req) => {
 
     const { data: profile } = await admin
       .from('profiles')
-      .select('id, email, is_active, must_change_password')
+      .select('id, email, is_active, must_change_password, temp_password_expires_at')
       .eq('id', identRow.user_id)
       .maybeSingle();
 
@@ -69,6 +69,27 @@ Deno.serve(async (req) => {
     if (!profile.is_active) {
       return new Response(
         JSON.stringify({ error: 'Your account is deactivated. Contact the administrator.' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (
+      profile.must_change_password &&
+      profile.temp_password_expires_at &&
+      new Date(profile.temp_password_expires_at).getTime() < Date.now()
+    ) {
+      await admin
+        .from('password_reset_requests')
+        .update({ status: 'expired' })
+        .eq('user_id', profile.id)
+        .eq('reset_method', 'temporary_password')
+        .in('status', ['approved', 'awaiting_password_change']);
+
+      return new Response(
+        JSON.stringify({
+          error:
+            'Your temporary password has expired. Please request a new password reset or contact the Administrator.',
+        }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }

@@ -91,6 +91,19 @@ export function AppShell({
     staleTime: 30_000,
   });
 
+  const { data: pendingResetCount = 0 } = useQuery({
+    queryKey: ['admin-pending-password-resets-count', user?.id, user?.role],
+    enabled: Boolean(user?.id && user?.role === 'admin' && isSupabaseConfigured),
+    queryFn: async () => {
+      const { count } = await supabase
+        .from('password_reset_requests')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pending_approval');
+      return count ?? 0;
+    },
+    refetchInterval: 20_000,
+  });
+
   if (!user) return null;
 
   const homeRoute = ROLE_HOME_ROUTES[user.role] ?? '/';
@@ -210,7 +223,12 @@ export function AppShell({
                 title={collapsed ? item.label : undefined}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {!collapsed && <span>{item.label}</span>}
+                {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                {!collapsed && item.to === '/admin/password-resets' && pendingResetCount > 0 && (
+                  <span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-status-rejected px-1.5 text-[10px] font-bold text-white">
+                    {pendingResetCount > 99 ? '99+' : pendingResetCount}
+                  </span>
+                )}
               </NavLink>
             );
           })}
@@ -561,7 +579,12 @@ export function AppShell({
                   }
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{item.label}</span>
+                  <span className="flex-1 truncate">{item.label}</span>
+                  {item.to === '/admin/password-resets' && pendingResetCount > 0 && (
+                    <span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-status-rejected px-1.5 text-[10px] font-bold text-white">
+                      {pendingResetCount > 99 ? '99+' : pendingResetCount}
+                    </span>
+                  )}
                 </NavLink>
               );
             })}

@@ -12,6 +12,10 @@ import { InstallAppSection } from '@/components/shared/PwaInstallPrompt';
 import { MaintenanceControlPanel } from '@/features/admin/MaintenanceControlCentre';
 import { OdReminderSettingsPanel } from '@/features/admin/OdReminderSettingsPanel';
 import { CertificateCompliancePoliciesPanel } from '@/features/admin/CertificateCompliancePoliciesPanel';
+import {
+  EmailDeliveryManagementPanel,
+  PasswordRecoveryPoliciesPanel,
+} from '@/features/admin/EmailAndRecoverySettingsPanel';
 import { supabase, isSupabaseConfigured } from '@/integrations/supabase/client';
 import { extractErrorMessage, formatDateTimeIST } from '@/lib/utils';
 
@@ -422,6 +426,16 @@ export function SystemSettingsPage() {
             {/* 4. Certificate Compliance & OD Eligibility Policies */}
             <SettingsSectionBoundary>
               <CertificateCompliancePoliciesPanel />
+            </SettingsSectionBoundary>
+
+            {/* Official Email Configuration & Delivery */}
+            <SettingsSectionBoundary>
+              <EmailDeliveryManagementPanel />
+            </SettingsSectionBoundary>
+
+            {/* Password Recovery & Security Policies */}
+            <SettingsSectionBoundary>
+              <PasswordRecoveryPoliciesPanel />
             </SettingsSectionBoundary>
 
             {/* 5. OD Category Management */}

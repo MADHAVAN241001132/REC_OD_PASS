@@ -10,6 +10,7 @@ import { GlobalLoaderOverlay } from '@/components/shared/RecLoader';
 import { LoginPage } from '@/features/authentication/LoginPage';
 import { RoleSelectionPage } from '@/features/authentication/RoleSelectionPage';
 import { ForgotPasswordPage } from '@/features/authentication/ForgotPasswordPage';
+import { ResetPasswordPage } from '@/features/authentication/ResetPasswordPage';
 import { ChangePasswordPage } from '@/features/authentication/ChangePasswordPage';
 import { ProfilePage } from '@/features/authentication/ProfilePage';
 
@@ -17,6 +18,7 @@ import { AdminDashboard } from '@/features/admin/AdminDashboard';
 import { UserManagementPage } from '@/features/admin/UserManagementPage';
 import { RoleAssignmentsPage } from '@/features/admin/RoleAssignmentsPage';
 import { NotificationLogsPage } from '@/features/admin/NotificationLogsPage';
+import { PasswordResetRequestsPage } from '@/features/admin/PasswordResetRequestsPage';
 import {
   AdminEventsPage,
   AdminOdRecordsPage,
@@ -191,6 +193,7 @@ export function App() {
             <Route path="/" element={<Navigate to="/login" replace />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/verify/:token" element={<VerifyPassPage />} />
 
             {/* Authenticated common routes */}
@@ -210,6 +213,7 @@ export function App() {
             <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
               <Route path="/admin/dashboard" element={<AdminDashboard />} />
               <Route path="/admin/users" element={<UserManagementPage />} />
+              <Route path="/admin/password-resets" element={<PasswordResetRequestsPage />} />
               <Route path="/admin/assignments" element={<RoleAssignmentsPage />} />
               <Route path="/admin/academic" element={<AcademicManagementHub />} />
               <Route path="/admin/academic/departments" element={<DepartmentsPage />} />

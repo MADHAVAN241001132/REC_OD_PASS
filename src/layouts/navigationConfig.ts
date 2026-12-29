@@ -12,6 +12,7 @@ import {
   FileText,
   GraduationCap,
   Home,
+  KeyRound,
   LayoutDashboard,
   LifeBuoy,
   PenTool,
@@ -40,6 +41,7 @@ export const ROLE_NAVIGATION: Record<AppRole, NavItem[]> = {
   admin: [
     { label: 'Dashboard', to: '/admin/dashboard', icon: LayoutDashboard, mobilePrimary: true },
     { label: 'User Management', to: '/admin/users', icon: Users, mobilePrimary: true },
+    { label: 'Password Reset Requests', to: '/admin/password-resets', icon: KeyRound },
     { label: 'Role & Mentor Assignments', to: '/admin/assignments', icon: UserCheck },
     { label: 'Academic Management', to: '/admin/academic', icon: GraduationCap, mobilePrimary: true },
     { label: 'Timetable Engine', to: '/admin/academic/timetable', icon: CalendarClock },

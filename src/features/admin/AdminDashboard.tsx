@@ -15,6 +15,7 @@ import {
   Database,
   FileSpreadsheet,
   GraduationCap,
+  KeyRound,
   Search,
   Settings,
   ShieldCheck,
@@ -60,6 +61,7 @@ export function AdminDashboard() {
         revokedPassRes,
         notifLogsRes,
         readinessRes,
+        pendingResetRes,
       ] = await Promise.all([
         supabase.from('profiles').select('id', { count: 'exact', head: true }),
         supabase.from('students').select('id', { count: 'exact', head: true }),
@@ -101,6 +103,10 @@ export function AdminDashboard() {
           .order('created_at', { ascending: false })
           .limit(50),
         supabase.rpc('validate_academic_data_readiness'),
+        supabase
+          .from('password_reset_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'pending_approval'),
       ]);
 
       return {
@@ -120,6 +126,7 @@ export function AdminDashboard() {
           (l) => l.processing_status === 'partial_warning' || l.processing_status === 'failed',
         ).length,
         readiness: (readinessRes.data as Record<string, number> | null) ?? {},
+        pendingResets: pendingResetRes.count ?? 0,
       };
     },
   });
@@ -231,6 +238,18 @@ export function AdminDashboard() {
                 icon={Upload}
                 to="/admin/academic/import?dataset=bulk_users"
                 actionLabel="Upload batch"
+              />
+            )}
+            {match('Password Reset Requests', 'Review and approve user password recovery requests') && (
+              <FeatureCard
+                title="Password Reset Requests"
+                description="Approve, reject, or issue temporary credentials for recovery requests."
+                icon={KeyRound}
+                to="/admin/password-resets"
+                count={s?.pendingResets ?? 0}
+                countLabel="pending"
+                actionLabel="Review requests"
+                primaryEmphasis={(s?.pendingResets ?? 0) > 0}
               />
             )}
             {match('Account Security', 'Password policies, lockouts and security settings') && (
