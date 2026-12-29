@@ -270,6 +270,8 @@ export interface OdApplication {
   class_name?: string;
   year_of_study?: number;
   event_id: string | null;
+  event_creator_name?: string | null;
+  event_creator_designation?: string | null;
   event_or_activity_name: string;
   event_category?: string | null;
   organizer?: string | null;

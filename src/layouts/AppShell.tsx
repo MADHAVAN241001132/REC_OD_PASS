@@ -238,7 +238,7 @@ export function AppShell({
             {!collapsed && <span>Logout</span>}
           </button>
           {!collapsed && (
-            <div className="pt-1 border-t border-border-subtle/70">
+            <div className="pt-1.5">
               <ZentroBranding variant="sidebar" />
             </div>
           )}
@@ -417,7 +417,7 @@ export function AppShell({
             );
           })()}
           {children}
-          <footer className="mt-8 pt-4 border-t border-border-subtle/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+          <footer className="mt-8 pt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
             <span>REC PassProof • Rajalakshmi Engineering College</span>
             <ZentroBranding variant="compact" />
           </footer>

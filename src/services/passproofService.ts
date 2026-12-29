@@ -269,6 +269,7 @@ export async function fetchOdApplications(options?: {
       classes(display_name),
       od_passes(*, hod_signatures(storage_path)),
       od_attachments(*),
+      events(id, category, event_type, creator_name, creator_designation, profiles!events_event_head_id_fkey(full_name)),
       od_approvals(id, actor_id, actor_role, previous_status, new_status, remarks, created_at, profiles(full_name))
     `)
     .order('created_at', { ascending: false });
@@ -341,8 +342,16 @@ export async function fetchOdApplications(options?: {
     const sigStoragePath = (passRaw?.hod_signatures as { storage_path?: string } | null)?.storage_path;
     const passObj = passRaw as OdPass | null;
 
+    const evObj = r.events as {
+      creator_name?: string | null;
+      creator_designation?: string | null;
+      profiles?: { full_name?: string } | null;
+    } | null;
+
     return {
       ...(r as unknown as OdApplication),
+      event_creator_name: evObj?.creator_name || evObj?.profiles?.full_name || null,
+      event_creator_designation: evObj?.creator_designation || null,
       student_name: st?.full_name,
       roll_no: st?.roll_no,
       year_of_study: st?.year_of_study,

@@ -114,10 +114,27 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
     queryKey: [`${role}-event-meta`],
     enabled: isSupabaseConfigured,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('events')
-        .select('id, category, event_type, poster_path, creator_name, creator_designation, profiles!events_event_head_id_fkey(full_name), event_participants(student_id, registration_status)');
+        .select('id, category, event_type, poster_path, creator_name, creator_designation, profiles!events_event_head_id_fkey(full_name)');
+      if (error) throw error;
       const rows = (data ?? []) as Array<Record<string, unknown>>;
+
+      let participantsByEvent = new Map<string, Set<string>>();
+      try {
+        const { data: partRows } = await supabase
+          .from('event_participants')
+          .select('event_id, student_id, registration_status')
+          .eq('registration_status', 'registered');
+        for (const p of (partRows ?? []) as Array<{ event_id: string; student_id: string }>) {
+          const set = participantsByEvent.get(p.event_id) ?? new Set<string>();
+          set.add(p.student_id);
+          participantsByEvent.set(p.event_id, set);
+        }
+      } catch {
+        participantsByEvent = new Map();
+      }
+
       const entries = await Promise.all(
         rows.map(async (ev) => {
           let posterUrl: string | null = null;
@@ -128,9 +145,10 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
               .catch(() => ({ data: null }));
             posterUrl = signed?.signedUrl ?? null;
           }
-          const parts = (ev.event_participants as Array<{ student_id: string; registration_status: string }> | null) ?? [];
-          const uniqueActive = new Set(parts.filter((p) => p.registration_status === 'registered').map((p) => p.student_id));
-          const creatorFullName = String(ev.creator_name || '').trim() || (ev.profiles as { full_name?: string } | null)?.full_name || 'Organizing Faculty';
+          const creatorFullName =
+            String(ev.creator_name || '').trim() ||
+            (ev.profiles as { full_name?: string } | null)?.full_name ||
+            'Organizing Faculty (Unavailable)';
           const creatorDesig = String(ev.creator_designation || '').trim();
           return [
             String(ev.id),
@@ -138,7 +156,7 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
               category: String(ev.category || ev.event_type || 'Event'),
               eventHeadName: creatorDesig ? `${creatorFullName} (${creatorDesig})` : creatorFullName,
               posterUrl,
-              totalRegistered: uniqueActive.size,
+              totalRegistered: participantsByEvent.get(String(ev.id))?.size ?? 0,
             },
           ] as const;
         }),
@@ -158,11 +176,14 @@ export function EventWiseApprovalCenter({ role }: { role: 'ahod' | 'hod' }) {
       const eid = od.event_id;
       if (!eid) continue;
       const meta = metaMap[eid];
+      const odCreator = od.event_creator_name
+        ? `${od.event_creator_name}${od.event_creator_designation ? ` (${od.event_creator_designation})` : ''}`
+        : null;
       const existing = map.get(eid) ?? {
         eventId: eid,
         eventName: od.event_or_activity_name,
         eventCategory: meta?.category || od.event_category || 'Event',
-        eventHeadName: meta?.eventHeadName || 'Event Head',
+        eventHeadName: meta?.eventHeadName || odCreator || 'Organizing Faculty (Unavailable)',
         posterUrl: meta?.posterUrl || null,
         totalRegistered: meta?.totalRegistered ?? 0,
         startDate: od.start_date,

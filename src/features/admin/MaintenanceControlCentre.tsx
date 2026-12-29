@@ -611,7 +611,7 @@ export function MaintenanceScreen({
           Check Status / Try Again
         </Button>
 
-        <div className="pt-2 border-t border-border-subtle">
+        <div className="pt-2">
           <ZentroBranding variant="compact" />
         </div>
       </div>
